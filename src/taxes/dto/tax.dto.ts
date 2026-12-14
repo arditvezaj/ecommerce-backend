@@ -1,0 +1,45 @@
+import { PartialType } from '@nestjs/swagger';
+import { ToBoolean } from '../../common/decorators/to-boolean.decorator';
+import {
+  IsBoolean,
+  IsNumber,
+  IsOptional,
+  IsString,
+  Max,
+  Min,
+} from 'class-validator';
+import { PaginationQueryDto } from '../../common/dto/pagination-query.dto';
+
+export class TaxQueryDto extends PaginationQueryDto {
+  @IsOptional()
+  @IsBoolean()
+  @ToBoolean()
+  active?: boolean;
+}
+
+export class CreateTaxDto {
+  @IsString()
+  name!: string;
+
+  @IsString()
+  code!: string;
+
+  @IsNumber()
+  @Min(0)
+  @Max(100)
+  rate!: number;
+
+  @IsOptional()
+  @IsString()
+  country?: string;
+
+  @IsOptional()
+  @IsString()
+  region?: string;
+
+  @IsOptional()
+  @IsBoolean()
+  active?: boolean;
+}
+
+export class UpdateTaxDto extends PartialType(CreateTaxDto) {}

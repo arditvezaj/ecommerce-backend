@@ -1,0 +1,39 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: ecommerce_admin
+      POSTGRES_USER: ecommerce
+      POSTGRES_PASSWORD: ecommerce
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ecommerce -d ecommerce_admin"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  api:
+    image: node:22-alpine
+    working_dir: /app
+    command: sh -c "corepack enable && pnpm install && pnpm prisma migrate deploy && pnpm prisma db seed && pnpm start:prod"
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: postgresql://ecommerce:ecommerce@postgres:5432/ecommerce_admin?schema=public
+    ports:
+      - "3000:3000"
+    volumes:
+      - .:/app
+      - api-node-modules:/app/node_modules
+      - api-uploads:/app/uploads
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+volumes:
+  postgres-data:
+  api-node-modules:
+  api-uploads:
