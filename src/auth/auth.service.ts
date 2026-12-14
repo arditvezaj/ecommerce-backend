@@ -166,7 +166,7 @@ export class AuthService {
 
     return {
       accessToken: await this.jwtService.signAsync(
-        { sub: userId },
+        { sub: userId, typ: 'admin' },
         {
           secret:
             this.config.get<string>('JWT_ACCESS_SECRET') ?? 'dev-access-secret',

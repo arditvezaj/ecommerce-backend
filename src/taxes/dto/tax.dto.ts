@@ -6,6 +6,7 @@ import {
   IsOptional,
   IsString,
   Max,
+  MaxLength,
   Min,
 } from 'class-validator';
 import { PaginationQueryDto } from '../../common/dto/pagination-query.dto';
@@ -19,10 +20,14 @@ export class TaxQueryDto extends PaginationQueryDto {
 
 export class CreateTaxDto {
   @IsString()
+  @MaxLength(200)
   name!: string;
 
+  /** Optional: generated from name/region when omitted. */
+  @IsOptional()
   @IsString()
-  code!: string;
+  @MaxLength(60)
+  code?: string;
 
   @IsNumber()
   @Min(0)

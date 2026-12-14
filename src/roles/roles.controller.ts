@@ -33,6 +33,12 @@ export class RolesController {
     return this.roles.list(query);
   }
 
+  @Get(':id')
+  @RequirePermissions('roles', 'view')
+  get(@Param('id', ParseUUIDPipe) id: string) {
+    return this.roles.get(id);
+  }
+
   @Post()
   @RequirePermissions('roles', 'create')
   create(

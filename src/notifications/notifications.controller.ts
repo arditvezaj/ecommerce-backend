@@ -19,8 +19,10 @@ import { PermissionsGuard } from '../common/guards/permissions.guard';
 import type { AuthenticatedUser, RequestWithContext } from '../common/types';
 import {
   BulkNotificationIdsDto,
+  BulkReadDto,
   CreateNotificationDto,
   NotificationQueryDto,
+  SetReadDto,
   UpdateNotificationDto,
 } from './dto/notification.dto';
 import { NotificationsService } from './notifications.service';
@@ -36,6 +38,12 @@ export class NotificationsController {
   @RequirePermissions('notifications', 'view')
   list(@Query() query: NotificationQueryDto) {
     return this.notifications.list(query);
+  }
+
+  @Get(':id')
+  @RequirePermissions('notifications', 'view')
+  get(@Param('id', ParseUUIDPipe) id: string) {
+    return this.notifications.get(id);
   }
 
   @Post()
@@ -85,28 +93,30 @@ export class NotificationsController {
   @RequirePermissions('notifications', 'update')
   read(
     @Param('id', ParseUUIDPipe) id: string,
+    @Body() body: SetReadDto,
+    @Query() query: SetReadDto,
     @CurrentUser() user: AuthenticatedUser,
     @Req() req: RequestWithContext,
   ) {
-    return this.notifications.read(id, {
-      actorId: user.id,
-      requestId: req.requestId,
-      ip: req.ip,
-    });
+    return this.notifications.read(
+      id,
+      { actorId: user.id, requestId: req.requestId, ip: req.ip },
+      body.read ?? query.read ?? true,
+    );
   }
 
   @Post('bulk-read')
   @RequirePermissions('notifications', 'update')
   bulkRead(
-    @Body() dto: BulkNotificationIdsDto,
+    @Body() dto: BulkReadDto,
     @CurrentUser() user: AuthenticatedUser,
     @Req() req: RequestWithContext,
   ) {
-    return this.notifications.bulkRead(dto.ids, {
-      actorId: user.id,
-      requestId: req.requestId,
-      ip: req.ip,
-    });
+    return this.notifications.bulkRead(
+      dto.ids,
+      { actorId: user.id, requestId: req.requestId, ip: req.ip },
+      dto.read ?? true,
+    );
   }
 
   @Post('mark-all-read')
@@ -115,7 +125,7 @@ export class NotificationsController {
     @CurrentUser() user: AuthenticatedUser,
     @Req() req: RequestWithContext,
   ) {
-    return this.notifications.markAllRead(undefined, {
+    return this.notifications.markAllRead(user.id, {
       actorId: user.id,
       requestId: req.requestId,
       ip: req.ip,

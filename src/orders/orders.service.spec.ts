@@ -1,31 +1,108 @@
+import { ConflictException } from '@nestjs/common';
 import { OrdersService } from './orders.service';
 
-describe('OrdersService', () => {
-  it('marks payment as refunded and appends a timeline event', async () => {
-    const updatedOrder = {
-      id: 'order-1',
-      number: 'ORD-1',
-      status: 'REFUNDED',
-      paymentStatus: 'REFUNDED',
-      fulfillmentStatus: 'UNFULFILLED',
-      subtotal: 10,
-      discountTotal: 0,
-      taxTotal: 0,
-      shippingTotal: 0,
-      grandTotal: 10,
-      items: [],
-      timeline: [],
-    };
-    const tx = {
-      order: { update: jest.fn().mockResolvedValue(updatedOrder) },
-    };
-    const prisma = {
-      $transaction: jest.fn((callback: any) => callback(tx)),
-    };
-    const audit = { write: jest.fn().mockResolvedValue({}) };
-    const service = new OrdersService(prisma as any, audit as any);
+const baseOrder = (overrides: Record<string, unknown> = {}) => ({
+  id: 'order-1',
+  number: 'ORD-1',
+  customerId: 'customer-1',
+  status: 'PENDING',
+  paymentStatus: 'PAID',
+  fulfillmentStatus: 'UNFULFILLED',
+  subtotal: 10,
+  discountTotal: 0,
+  taxTotal: 0,
+  shippingTotal: 0,
+  grandTotal: 10,
+  shippingAddress: { name: 'Sam', line1: 'Main 1', city: 'Budapest' },
+  billingAddress: {},
+  internalNotes: null,
+  customer: null,
+  items: [
+    {
+      id: 'item-1',
+      productId: 'product-1',
+      variantId: null,
+      name: 'Hoodie',
+      sku: 'H-1',
+      quantity: 2,
+      unitPrice: 5,
+      totalPrice: 10,
+      taxRate: 20,
+    },
+  ],
+  timeline: [],
+  ...overrides,
+});
 
-    await service.refund(
+const setup = (current: Record<string, unknown>) => {
+  const tx = {
+    order: {
+      update: jest.fn(({ data }: any) =>
+        Promise.resolve(
+          baseOrder({
+            status: data.status,
+            paymentStatus: data.paymentStatus ?? 'PAID',
+            internalNotes: data.internalNotes ?? null,
+            timeline: [
+              {
+                id: 't-1',
+                status: data.status,
+                note: data.timeline.create.note,
+                createdAt: new Date('2026-06-29T12:00:00.000Z'),
+              },
+            ],
+          }),
+        ),
+      ),
+    },
+    product: {
+      findUnique: jest.fn().mockResolvedValue({
+        id: 'product-1',
+        name: 'Hoodie',
+        trackInventory: true,
+      }),
+      updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+      findUniqueOrThrow: jest.fn().mockResolvedValue({ stock: 5 }),
+      update: jest.fn().mockResolvedValue({}),
+    },
+    productVariant: { findUnique: jest.fn() },
+    appSettings: { findUnique: jest.fn().mockResolvedValue(null) },
+    warehouse: { findFirst: jest.fn().mockResolvedValue(null) },
+  };
+  const prisma = {
+    order: { findUnique: jest.fn().mockResolvedValue(baseOrder(current)) },
+    $transaction: jest.fn((callback: any) => callback(tx)),
+  };
+  const audit = { write: jest.fn().mockResolvedValue({}) };
+  const notifier = { notify: jest.fn().mockResolvedValue({}) };
+  const service = new OrdersService(
+    prisma as any,
+    audit as any,
+    notifier as any,
+  );
+  return { service, tx, audit, notifier };
+};
+
+// Orders placed through storefront checkout carry this marker; only they
+// took stock out, so only they are restocked on cancel/refund.
+const reservedTimeline = [
+  {
+    id: 't-0',
+    status: 'PENDING',
+    note: 'Order placed from the mobile app.',
+    metadata: { source: 'store', stockReserved: true },
+    createdAt: new Date('2026-06-28T12:00:00.000Z'),
+  },
+];
+
+describe('OrdersService', () => {
+  it('refunds, restocks items, appends a timeline event and notifies the customer', async () => {
+    const { service, tx, audit, notifier } = setup({
+      status: 'DELIVERED',
+      timeline: reservedTimeline,
+    });
+
+    const result = await service.refund(
       'order-1',
       { reason: 'Customer request' },
       'user-1',
@@ -43,9 +120,87 @@ describe('OrdersService', () => {
         }),
       }),
     );
+    expect(tx.product.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({ data: { stock: { increment: 2 } } }),
+    );
     expect(audit.write).toHaveBeenCalledWith(
       expect.objectContaining({ action: 'approve', module: 'orders' }),
       tx,
     );
+    expect(notifier.notify).toHaveBeenCalledWith(
+      'customer-1',
+      expect.objectContaining({ module: 'orders', targetId: 'order-1' }),
+    );
+    expect(result).toMatchObject({
+      orderNumber: 'ORD-1',
+      total: 10,
+      status: 'refunded',
+      customer: { id: '', name: 'Sam', email: '' },
+      items: [{ productName: 'Hoodie', taxRate: 20, unitPrice: 5 }],
+      timeline: [{ label: 'Refunded', description: 'Customer request' }],
+    });
+  });
+
+  it('restocks on cancel and stores internal notes from the dashboard alias', async () => {
+    const { service, tx } = setup({
+      status: 'PROCESSING',
+      timeline: reservedTimeline,
+    });
+
+    await service.cancel(
+      'order-1',
+      { reason: 'Out of stock', internalNotes: 'Called customer' },
+      'user-1',
+      {},
+    );
+
+    expect(tx.product.updateMany).toHaveBeenCalledTimes(1);
+    expect(tx.order.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          status: 'CANCELLED',
+          internalNotes: 'Called customer',
+        }),
+      }),
+    );
+  });
+
+  it('does not restock orders that never took stock out (manual or seeded)', async () => {
+    const { service, tx } = setup({ status: 'PROCESSING' });
+
+    await service.cancel('order-1', { reason: 'Duplicate' }, 'user-1', {});
+
+    expect(tx.product.updateMany).not.toHaveBeenCalled();
+    expect(tx.order.update).toHaveBeenCalled();
+  });
+
+  it('does not restock when only advancing fulfilment', async () => {
+    const { service, tx } = setup({ status: 'PENDING' });
+
+    await service.updateStatus('order-1', { status: 'shipped' }, 'user-1', {});
+
+    expect(tx.product.updateMany).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['CANCELLED', 'processing'],
+    ['REFUNDED', 'cancelled'],
+    ['DELIVERED', 'cancelled'],
+    ['CANCELLED', 'cancelled'],
+  ])('rejects moving a %s order to %s', async (from, to) => {
+    const { service, tx } = setup({ status: from });
+
+    await expect(
+      service.updateStatus('order-1', { status: to }, 'user-1', {}),
+    ).rejects.toBeInstanceOf(ConflictException);
+    expect(tx.order.update).not.toHaveBeenCalled();
+  });
+
+  it('rejects refunding an already refunded order', async () => {
+    const { service } = setup({ status: 'REFUNDED' });
+
+    await expect(
+      service.refund('order-1', {}, 'user-1', {}),
+    ).rejects.toBeInstanceOf(ConflictException);
   });
 });

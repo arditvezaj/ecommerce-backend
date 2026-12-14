@@ -12,6 +12,8 @@ import {
   toSkipTake,
 } from '../common/utils/pagination';
 import { toSlug } from '../common/utils/slug';
+import { resolveOrderBy } from '../common/utils/sort';
+import { bulkResult } from '../common/utils/bulk';
 import { PrismaService } from '../prisma/prisma.service';
 import { BrandQueryDto, CreateBrandDto, UpdateBrandDto } from './dto/brand.dto';
 
@@ -25,6 +27,7 @@ export class BrandsService {
   async list(query: BrandQueryDto) {
     const search = containsInsensitive(query.search);
     const where: Prisma.BrandWhereInput = {
+      active: query.active,
       OR: search
         ? [{ name: search }, { slug: search }, { description: search }]
         : undefined,
@@ -33,21 +36,53 @@ export class BrandsService {
       this.prisma.brand.findMany({
         where,
         include: { _count: { select: { products: true } } },
-        orderBy: { [query.sortField || 'createdAt']: query.sortDirection },
+        orderBy: query.sortField
+          ? resolveOrderBy(
+              query,
+              {
+                name: 'name',
+                slug: 'slug',
+                active: 'active',
+                displayOrder: 'displayOrder',
+                updatedAt: 'updatedAt',
+                createdAt: 'createdAt',
+              },
+              'displayOrder',
+            )
+          : [{ displayOrder: 'asc' }, { name: 'asc' }],
         ...toSkipTake(query),
       }),
       this.prisma.brand.count({ where }),
     ]);
-    return collectionResponse(data, totalItems, query);
+    return collectionResponse(
+      data.map((row) => this.present(row)),
+      totalItems,
+      query,
+    );
+  }
+
+  async get(id: string) {
+    const brand = await this.prisma.brand.findUnique({
+      where: { id },
+      include: { _count: { select: { products: true } } },
+    });
+    if (!brand) throw new NotFoundException('Brand not found.');
+    return this.present(brand);
+  }
+
+  present<T extends { description: string | null }>(brand: T) {
+    return { ...brand, description: brand.description ?? '' };
   }
 
   async create(dto: CreateBrandDto, audit: AuditLogInput) {
     const brand = await this.prisma.brand.create({
       data: {
         name: dto.name.trim(),
-        slug: toSlug(dto.slug ?? dto.name),
+        slug: toSlug(dto.slug || dto.name),
         description: dto.description,
         logoUrl: dto.logoUrl,
+        active: dto.active ?? true,
+        displayOrder: dto.displayOrder ?? 0,
       },
     });
     await this.audit.write({
@@ -57,7 +92,7 @@ export class BrandsService {
       targetId: brand.id,
       targetLabel: brand.name,
     });
-    return brand;
+    return this.present(brand);
   }
 
   async update(id: string, dto: UpdateBrandDto, audit: AuditLogInput) {
@@ -65,9 +100,11 @@ export class BrandsService {
       where: { id },
       data: {
         name: dto.name?.trim(),
-        slug: dto.slug || dto.name ? toSlug(dto.slug ?? dto.name!) : undefined,
+        slug: dto.slug || dto.name ? toSlug(dto.slug || dto.name!) : undefined,
         description: dto.description,
         logoUrl: dto.logoUrl,
+        active: dto.active,
+        displayOrder: dto.displayOrder,
       },
     });
     await this.audit.write({
@@ -77,7 +114,7 @@ export class BrandsService {
       targetId: brand.id,
       targetLabel: brand.name,
     });
-    return brand;
+    return this.present(brand);
   }
 
   async delete(id: string, force: boolean, audit: AuditLogInput) {
@@ -111,6 +148,6 @@ export class BrandsService {
         tx,
       );
     });
-    return { success: true };
+    return bulkResult([id], [id]);
   }
 }

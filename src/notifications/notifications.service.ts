@@ -1,19 +1,39 @@
-import { Injectable } from '@nestjs/common';
-import { Prisma } from '@prisma/client';
+import { Injectable, NotFoundException } from '@nestjs/common';
+import { Notification, Prisma } from '@prisma/client';
 import { AuditLogsService } from '../audit-logs/audit-logs.service';
 import type { AuditLogInput } from '../audit-logs/audit-log.types';
+import { bulkResult } from '../common/utils/bulk';
 import { csvExport, toCsv } from '../common/utils/csv';
 import {
   collectionResponse,
   containsInsensitive,
   toSkipTake,
 } from '../common/utils/pagination';
+import { resolveOrderBy } from '../common/utils/sort';
 import { PrismaService } from '../prisma/prisma.service';
 import {
   CreateNotificationDto,
   NotificationQueryDto,
   UpdateNotificationDto,
 } from './dto/notification.dto';
+
+const SORT_FIELDS = {
+  title: 'title',
+  module: 'module',
+  read: 'status',
+  status: 'status',
+  createdAt: 'createdAt',
+  updatedAt: 'updatedAt',
+};
+
+/**
+ * Admin notifications. Rows addressed to a storefront customer
+ * (`customerId` set) belong to the mobile app inbox and are never visible
+ * or mutable through these endpoints.
+ */
+const ADMIN_SCOPE = {
+  customerId: null,
+} satisfies Prisma.NotificationWhereInput;
 
 @Injectable()
 export class NotificationsService {
@@ -27,7 +47,7 @@ export class NotificationsService {
     const [rows, totalItems] = await this.prisma.$transaction([
       this.prisma.notification.findMany({
         where,
-        orderBy: { [query.sortField || 'createdAt']: query.sortDirection },
+        orderBy: resolveOrderBy(query, SORT_FIELDS),
         ...toSkipTake(query),
       }),
       this.prisma.notification.count({ where }),
@@ -39,8 +59,23 @@ export class NotificationsService {
     );
   }
 
+  async latest(take: number) {
+    const rows = await this.prisma.notification.findMany({
+      where: ADMIN_SCOPE,
+      orderBy: { createdAt: 'desc' },
+      take,
+    });
+    return rows.map((row) => this.present(row));
+  }
+
+  async get(id: string) {
+    return this.present(await this.load(id));
+  }
+
   async create(dto: CreateNotificationDto, audit: AuditLogInput) {
-    const notification = await this.prisma.notification.create({ data: dto });
+    const notification = await this.prisma.notification.create({
+      data: this.data(dto) as Prisma.NotificationUncheckedCreateInput,
+    });
     await this.audit.write({
       ...audit,
       action: 'create',
@@ -52,9 +87,10 @@ export class NotificationsService {
   }
 
   async update(id: string, dto: UpdateNotificationDto, audit: AuditLogInput) {
+    await this.load(id);
     const notification = await this.prisma.notification.update({
       where: { id },
-      data: dto,
+      data: this.data(dto),
     });
     await this.audit.write({
       ...audit,
@@ -67,9 +103,8 @@ export class NotificationsService {
   }
 
   async delete(id: string, audit: AuditLogInput) {
-    const notification = await this.prisma.notification.delete({
-      where: { id },
-    });
+    const notification = await this.load(id);
+    await this.prisma.notification.delete({ where: { id } });
     await this.audit.write({
       ...audit,
       action: 'delete',
@@ -77,13 +112,14 @@ export class NotificationsService {
       targetId: id,
       targetLabel: notification.title,
     });
-    return { success: true };
+    return bulkResult([id], [id]);
   }
 
-  async read(id: string, audit: AuditLogInput) {
+  async read(id: string, audit: AuditLogInput, read = true) {
+    await this.load(id);
     const notification = await this.prisma.notification.update({
       where: { id },
-      data: { status: 'READ', readAt: new Date() },
+      data: this.readState(read),
     });
     await this.audit.write({
       ...audit,
@@ -91,57 +127,72 @@ export class NotificationsService {
       module: 'notifications',
       targetId: id,
       targetLabel: notification.title,
-      metadata: { status: 'READ' },
+      metadata: { status: read ? 'READ' : 'UNREAD' },
     });
     return this.present(notification);
   }
 
-  async bulkRead(ids: string[], audit: AuditLogInput) {
-    const result = await this.prisma.notification.updateMany({
-      where: { id: { in: ids } },
-      data: { status: 'READ', readAt: new Date() },
+  async bulkRead(ids: string[], audit: AuditLogInput, read = true) {
+    const existing = await this.existingIds(ids);
+    await this.prisma.notification.updateMany({
+      where: { id: { in: existing } },
+      data: this.readState(read),
     });
     await this.audit.write({
       ...audit,
       action: 'update',
       module: 'notifications',
-      metadata: { ids, count: result.count, status: 'READ' },
+      metadata: {
+        ids: existing,
+        count: existing.length,
+        status: read ? 'READ' : 'UNREAD',
+      },
     });
-    return { success: true, count: result.count };
+    return bulkResult(ids, existing);
   }
 
+  /** Marks every unread admin notification that is global or addressed to `userId`. */
   async markAllRead(userId: string | undefined, audit: AuditLogInput) {
-    const result = await this.prisma.notification.updateMany({
-      where: { status: 'UNREAD', userId },
-      data: { status: 'READ', readAt: new Date() },
+    const where: Prisma.NotificationWhereInput = {
+      ...ADMIN_SCOPE,
+      status: 'UNREAD',
+      OR: [{ userId: null }, ...(userId ? [{ userId }] : [])],
+    };
+    const ids = (
+      await this.prisma.notification.findMany({ where, select: { id: true } })
+    ).map((row) => row.id);
+    await this.prisma.notification.updateMany({
+      where: { id: { in: ids } },
+      data: this.readState(true),
     });
     await this.audit.write({
       ...audit,
       action: 'update',
       module: 'notifications',
-      metadata: { userId, count: result.count, status: 'READ' },
+      metadata: { userId, count: ids.length, status: 'READ' },
     });
-    return { success: true, count: result.count };
+    return bulkResult(ids, ids);
   }
 
   async bulkDelete(ids: string[], audit: AuditLogInput) {
-    const result = await this.prisma.notification.deleteMany({
-      where: { id: { in: ids } },
+    const existing = await this.existingIds(ids);
+    await this.prisma.notification.deleteMany({
+      where: { id: { in: existing } },
     });
     await this.audit.write({
       ...audit,
       action: 'delete',
       module: 'notifications',
-      metadata: { ids, count: result.count },
+      metadata: { ids: existing, count: existing.length },
     });
-    return { success: true, count: result.count };
+    return bulkResult(ids, existing);
   }
 
   async export(query: NotificationQueryDto, audit: AuditLogInput) {
     const rows = await this.prisma.notification.findMany({
       where: this.where(query),
       take: 5000,
-      orderBy: { createdAt: 'desc' },
+      orderBy: resolveOrderBy(query, SORT_FIELDS),
     });
     await this.audit.write({
       ...audit,
@@ -154,6 +205,7 @@ export class NotificationsService {
         rows.map((row) => this.present(row)),
         [
           { key: 'title', header: 'Title' },
+          { key: 'message', header: 'Message' },
           { key: 'module', header: 'Module' },
           { key: 'targetId', header: 'Target ID' },
           { key: 'status', header: 'Status' },
@@ -163,11 +215,53 @@ export class NotificationsService {
     );
   }
 
+  private async load(id: string) {
+    const notification = await this.prisma.notification.findFirst({
+      where: { id, ...ADMIN_SCOPE },
+    });
+    if (!notification) throw new NotFoundException('Notification not found.');
+    return notification;
+  }
+
+  private async existingIds(ids: string[]) {
+    const rows = await this.prisma.notification.findMany({
+      where: { id: { in: ids }, ...ADMIN_SCOPE },
+      select: { id: true },
+    });
+    return rows.map((row) => row.id);
+  }
+
+  private readState(read: boolean) {
+    return read
+      ? { status: 'READ' as const, readAt: new Date() }
+      : { status: 'UNREAD' as const, readAt: null };
+  }
+
+  private data(
+    dto: UpdateNotificationDto,
+  ): Prisma.NotificationUncheckedUpdateInput {
+    return {
+      title: dto.title,
+      body: dto.body,
+      module: dto.module,
+      targetId: dto.targetId,
+      userId: dto.userId,
+      ...(dto.read !== undefined ? this.readState(dto.read) : {}),
+    };
+  }
+
   private where(query: NotificationQueryDto): Prisma.NotificationWhereInput {
     const search = containsInsensitive(query.search);
+    const readFilter =
+      query.read === 'read' || query.read === 'true'
+        ? 'READ'
+        : query.read === 'unread' || query.read === 'false'
+          ? 'UNREAD'
+          : undefined;
     return {
-      status: query.status?.toUpperCase() as any,
-      module: query.module,
+      ...ADMIN_SCOPE,
+      status: readFilter ?? (query.status?.toUpperCase() as any),
+      module: query.module || undefined,
       userId: query.userId,
       OR: search
         ? [{ title: search }, { body: search }, { module: search }]
@@ -175,10 +269,13 @@ export class NotificationsService {
     };
   }
 
-  private present(notification: any) {
+  present(notification: Notification) {
     return {
       ...notification,
       status: String(notification.status).toLowerCase(),
+      message: notification.body,
+      read: notification.status === 'READ',
+      module: notification.module ?? 'dashboard',
     };
   }
 }

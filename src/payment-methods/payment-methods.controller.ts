@@ -35,6 +35,11 @@ export class PaymentMethodsController {
   ) {
     return this.methods.list(query);
   }
+  @Get(':id')
+  @RequirePermissions('payments', 'view')
+  get(@Param('id', ParseUUIDPipe) id: string) {
+    return this.methods.get(id);
+  }
   @Post() @RequirePermissions('payments', 'create') create(
     @Body() dto: CreatePaymentMethodDto,
     @CurrentUser() user: AuthenticatedUser,

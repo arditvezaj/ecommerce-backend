@@ -40,6 +40,12 @@ export class ReviewsController {
     return this.reviews.list(query);
   }
 
+  @Get(':id')
+  @RequirePermissions('reviews', 'view')
+  get(@Param('id', ParseUUIDPipe) id: string) {
+    return this.reviews.get(id);
+  }
+
   @Post()
   @RequirePermissions('reviews', 'create')
   create(

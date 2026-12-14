@@ -1,5 +1,5 @@
 import { ApiProperty, PartialType } from '@nestjs/swagger';
-import { Type } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 import {
   ArrayMaxSize,
   IsArray,
@@ -12,10 +12,41 @@ import {
   IsString,
   IsUrl,
   IsUUID,
+  Max,
   Min,
   ValidateNested,
 } from 'class-validator';
+import { Alias } from '../../common/decorators/alias.decorator';
+import { ToBoolean } from '../../common/decorators/to-boolean.decorator';
+import { BulkIdsDto } from '../../common/dto/bulk-ids.dto';
 import { PaginationQueryDto } from '../../common/dto/pagination-query.dto';
+
+/** Treats '' (unselected form field) as null so optional relations can be cleared. */
+const EmptyToNull = () =>
+  Transform(({ value }: { value: unknown }) => (value === '' ? null : value));
+
+export const PRODUCT_STATUSES = [
+  'draft',
+  'active',
+  'archived',
+  'out-of-stock',
+  'DRAFT',
+  'ACTIVE',
+  'ARCHIVED',
+  'OUT_OF_STOCK',
+];
+
+export const PRODUCT_AVAILABILITIES = [
+  'available',
+  'backorder',
+  'unavailable',
+  'out_of_stock',
+  'out-of-stock',
+  'AVAILABLE',
+  'BACKORDER',
+  'UNAVAILABLE',
+  'OUT_OF_STOCK',
+];
 
 export class ProductImageDto {
   @IsUrl({ require_tld: false })
@@ -42,11 +73,22 @@ export class ProductVariantDto {
   @IsObject()
   options?: Record<string, unknown>;
 
+  /** Stored inside `options.size`. */
+  @IsOptional()
+  @IsString()
+  size?: string;
+
+  /** Stored inside `options.color`. */
+  @IsOptional()
+  @IsString()
+  color?: string;
+
   @IsOptional()
   @IsNumber()
   @Min(0)
   price?: number;
 
+  @Alias('stockQuantity')
   @IsOptional()
   @IsInt()
   @Min(0)
@@ -71,8 +113,28 @@ export class CreateProductDto {
   description?: string;
 
   @IsOptional()
-  @IsIn(['draft', 'active', 'archived', 'DRAFT', 'ACTIVE', 'ARCHIVED'])
+  @IsString()
+  shortDescription?: string;
+
+  @IsOptional()
+  @IsString()
+  seoTitle?: string;
+
+  @IsOptional()
+  @IsString()
+  seoDescription?: string;
+
+  @IsOptional()
+  @IsBoolean()
+  featured?: boolean;
+
+  @IsOptional()
+  @IsIn(PRODUCT_STATUSES)
   status?: string;
+
+  @IsOptional()
+  @IsIn(PRODUCT_AVAILABILITIES)
+  availability?: string;
 
   @IsNumber()
   @Min(0)
@@ -81,29 +143,48 @@ export class CreateProductDto {
   @IsOptional()
   @IsNumber()
   @Min(0)
-  discountPrice?: number;
+  discountPrice?: number | null;
 
   @IsOptional()
   @IsNumber()
   @Min(0)
-  costPrice?: number;
+  costPrice?: number | null;
 
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  @Max(100)
+  taxRate?: number;
+
+  @Alias('stockQuantity')
   @IsOptional()
   @IsInt()
   @Min(0)
   stock?: number;
 
   @IsOptional()
+  @IsInt()
+  @Min(0)
+  lowStockThreshold?: number;
+
+  @IsOptional()
   @IsBoolean()
   trackInventory?: boolean;
 
+  @EmptyToNull()
   @IsOptional()
   @IsUUID()
-  categoryId?: string;
+  categoryId?: string | null;
 
+  @EmptyToNull()
   @IsOptional()
   @IsUUID()
-  brandId?: string;
+  subcategoryId?: string | null;
+
+  @EmptyToNull()
+  @IsOptional()
+  @IsUUID()
+  brandId?: string | null;
 
   @IsOptional()
   @IsArray()
@@ -138,15 +219,21 @@ export class ProductQueryDto extends PaginationQueryDto {
   @IsOptional()
   @IsUUID()
   brandId?: string;
+
+  @IsOptional()
+  @ToBoolean()
+  @IsBoolean()
+  lowStockOnly?: boolean;
+
+  @IsOptional()
+  @ToBoolean()
+  @IsBoolean()
+  featured?: boolean;
 }
 
-export class BulkProductIdsDto {
-  @IsArray()
-  @IsUUID(undefined, { each: true })
-  ids!: string[];
-}
+export class BulkProductIdsDto extends BulkIdsDto {}
 
-export class BulkProductStatusDto extends BulkProductIdsDto {
-  @IsIn(['draft', 'active', 'archived', 'DRAFT', 'ACTIVE', 'ARCHIVED'])
+export class BulkProductStatusDto extends BulkIdsDto {
+  @IsIn(PRODUCT_STATUSES)
   status!: string;
 }

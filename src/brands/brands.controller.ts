@@ -33,6 +33,12 @@ export class BrandsController {
     return this.brands.list(query);
   }
 
+  @Get(':id')
+  @RequirePermissions('products', 'view')
+  get(@Param('id', ParseUUIDPipe) id: string) {
+    return this.brands.get(id);
+  }
+
   @Post()
   @RequirePermissions('products', 'create')
   create(

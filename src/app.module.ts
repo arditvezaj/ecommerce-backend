@@ -10,6 +10,7 @@ import { BrandsModule } from './brands/brands.module';
 import { CategoriesModule } from './categories/categories.module';
 import { RequestIdMiddleware } from './common/middleware/request-id.middleware';
 import { RequestLoggerMiddleware } from './common/middleware/request-logger.middleware';
+import { CustomersModule } from './customers/customers.module';
 import { DashboardModule } from './dashboard/dashboard.module';
 import { DealsModule } from './deals/deals.module';
 import { InventoryModule } from './inventory/inventory.module';
@@ -20,10 +21,12 @@ import { PaymentMethodsModule } from './payment-methods/payment-methods.module';
 import { PermissionsModule } from './permissions/permissions.module';
 import { PrismaModule } from './prisma/prisma.module';
 import { ProductsModule } from './products/products.module';
+import { PushModule } from './push/push.module';
 import { ReviewsModule } from './reviews/reviews.module';
 import { RolesModule } from './roles/roles.module';
 import { SettingsModule } from './settings/settings.module';
 import { ShippingMethodsModule } from './shipping-methods/shipping-methods.module';
+import { StoreModule } from './store/store.module';
 import { TaxesModule } from './taxes/taxes.module';
 import { UsersModule } from './users/users.module';
 
@@ -38,6 +41,7 @@ import { UsersModule } from './users/users.module';
     ]),
     PrismaModule,
     PermissionsModule,
+    PushModule,
     AuthModule,
     DashboardModule,
     ProductsModule,
@@ -45,6 +49,7 @@ import { UsersModule } from './users/users.module';
     BrandsModule,
     InventoryModule,
     OrdersModule,
+    CustomersModule,
     UsersModule,
     RolesModule,
     DealsModule,
@@ -56,6 +61,7 @@ import { UsersModule } from './users/users.module';
     ShippingMethodsModule,
     PaymentMethodsModule,
     MediaModule,
+    StoreModule,
   ],
   controllers: [AppController],
   providers: [

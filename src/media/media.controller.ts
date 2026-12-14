@@ -1,7 +1,13 @@
 import {
+  BadRequestException,
   Body,
   Controller,
+  Delete,
+  Get,
+  Param,
+  ParseUUIDPipe,
   Post,
+  Query,
   Req,
   UploadedFile,
   UseGuards,
@@ -17,8 +23,16 @@ import { RequirePermissions } from '../common/decorators/permissions.decorator';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { PermissionsGuard } from '../common/guards/permissions.guard';
 import type { AuthenticatedUser, RequestWithContext } from '../common/types';
-import { UploadImageDto } from './dto/media.dto';
+import { MediaQueryDto, UploadImageDto } from './dto/media.dto';
 import { MediaService } from './media.service';
+
+const ALLOWED_IMAGE_TYPES = new Set([
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+  'image/gif',
+  'image/avif',
+]);
 
 const storage = diskStorage({
   destination: (_req, _file, cb) => {
@@ -28,7 +42,10 @@ const storage = diskStorage({
     cb(null, directory);
   },
   filename: (_req, file, cb) => {
-    const safeName = `${Date.now()}-${Math.round(Math.random() * 1e9)}${extname(file.originalname)}`;
+    const extension = extname(file.originalname)
+      .toLowerCase()
+      .replace(/[^.a-z0-9]/g, '');
+    const safeName = `${Date.now()}-${Math.round(Math.random() * 1e9)}${extension}`;
     cb(null, safeName);
   },
 });
@@ -40,18 +57,37 @@ const storage = diskStorage({
 export class MediaController {
   constructor(private readonly media: MediaService) {}
 
+  @Get()
+  @RequirePermissions('products', 'view')
+  list(@Query() query: MediaQueryDto) {
+    return this.media.list(query);
+  }
+
   @Post('images')
   @RequirePermissions('products', 'create')
   @UseInterceptors(
     FileInterceptor('file', {
       storage,
       limits: { fileSize: Number(process.env.UPLOAD_MAX_BYTES ?? 5_242_880) },
+      fileFilter: (_req, file, cb) => {
+        if (ALLOWED_IMAGE_TYPES.has(file.mimetype)) {
+          cb(null, true);
+        } else {
+          cb(
+            new BadRequestException(
+              'Only JPEG, PNG, WebP, GIF or AVIF images can be uploaded.',
+            ),
+            false,
+          );
+        }
+      },
     }),
   )
   @ApiConsumes('multipart/form-data')
   @ApiBody({
     schema: {
       type: 'object',
+      required: ['file'],
       properties: {
         file: { type: 'string', format: 'binary' },
         alt: { type: 'string' },
@@ -59,11 +95,40 @@ export class MediaController {
     },
   })
   uploadImage(
-    @UploadedFile() file: Express.Multer.File,
+    @UploadedFile() file: Express.Multer.File | undefined,
     @Body() dto: UploadImageDto,
     @CurrentUser() user: AuthenticatedUser,
-    @Req() _req: RequestWithContext,
+    @Req() req: RequestWithContext,
   ) {
-    return this.media.createImage(file, dto.alt, user.id);
+    if (!file) {
+      throw new BadRequestException(
+        'An image file is required (field "file").',
+      );
+    }
+    return this.media.createImage(file, dto.alt, user.id, {
+      actorId: user.id,
+      requestId: req.requestId,
+      ip: req.ip,
+    });
+  }
+
+  @Get(':id')
+  @RequirePermissions('products', 'view')
+  get(@Param('id', ParseUUIDPipe) id: string) {
+    return this.media.get(id);
+  }
+
+  @Delete(':id')
+  @RequirePermissions('products', 'delete')
+  delete(
+    @Param('id', ParseUUIDPipe) id: string,
+    @CurrentUser() user: AuthenticatedUser,
+    @Req() req: RequestWithContext,
+  ) {
+    return this.media.delete(id, {
+      actorId: user.id,
+      requestId: req.requestId,
+      ip: req.ip,
+    });
   }
 }

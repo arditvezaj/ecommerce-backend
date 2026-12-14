@@ -70,13 +70,13 @@ async function main() {
   const category = await prisma.category.upsert({
     where: { slug: 'apparel' },
     update: {},
-    create: { name: 'Apparel', slug: 'apparel' },
+    create: { name: 'Apparel', slug: 'apparel', active: true, displayOrder: 1 },
   });
 
   const brand = await prisma.brand.upsert({
     where: { slug: 'northwind' },
     update: {},
-    create: { name: 'Northwind', slug: 'northwind' },
+    create: { name: 'Northwind', slug: 'northwind', active: true, displayOrder: 1 },
   });
 
   const product = await prisma.product.upsert({
@@ -87,6 +87,10 @@ async function main() {
       slug: 'northwind-hoodie',
       sku: 'NW-HOODIE-001',
       description: 'Seed product for admin testing.',
+      shortDescription: 'Soft cotton hoodie.',
+      featured: true,
+      taxRate: 20,
+      lowStockThreshold: 5,
       status: 'ACTIVE',
       availability: 'AVAILABLE',
       basePrice: 79,
@@ -120,11 +124,34 @@ async function main() {
     });
   }
 
+  // Mobile app test account: customer@example.test / password123
   const customer = await prisma.customer.upsert({
     where: { email: 'customer@example.test' },
-    update: {},
-    create: { email: 'customer@example.test', name: 'Example Customer' },
+    update: { passwordHash, status: 'ACTIVE' },
+    create: {
+      email: 'customer@example.test',
+      name: 'Example Customer',
+      passwordHash,
+    },
   });
+
+  const existingAddress = await prisma.customerAddress.findFirst({
+    where: { customerId: customer.id },
+  });
+  if (!existingAddress) {
+    await prisma.customerAddress.create({
+      data: {
+        customerId: customer.id,
+        label: 'Home',
+        name: 'Example Customer',
+        line1: 'Andrássy út 1',
+        city: 'Budapest',
+        postalCode: '1061',
+        country: 'HU',
+        isDefault: true,
+      },
+    });
+  }
 
   await prisma.order.upsert({
     where: { number: 'ORD-1001' },
@@ -138,6 +165,13 @@ async function main() {
       taxTotal: 11.8,
       shippingTotal: 5,
       grandTotal: 75.8,
+      shippingAddress: {
+        name: 'Example Customer',
+        line1: 'Andrássy út 1',
+        city: 'Budapest',
+        postalCode: '1061',
+        country: 'HU',
+      },
       items: {
         create: [
           {
@@ -146,6 +180,7 @@ async function main() {
             sku: product.sku,
             quantity: 1,
             unitPrice: 59,
+            taxRate: 20,
             totalPrice: 59,
           },
         ],
@@ -159,19 +194,31 @@ async function main() {
   await prisma.coupon.upsert({
     where: { code: 'WELCOME10' },
     update: {},
-    create: { code: 'WELCOME10', name: 'Welcome 10%', type: 'PERCENTAGE', value: 10 },
+    create: {
+      code: 'WELCOME10',
+      name: 'Welcome 10%',
+      description: '10% off your first order.',
+      type: 'PERCENTAGE',
+      value: 10,
+    },
   });
 
   await prisma.taxRule.upsert({
     where: { code: 'VAT20' },
     update: {},
-    create: { code: 'VAT20', name: 'VAT 20%', rate: 20, country: 'HU' },
+    create: { code: 'VAT20', name: 'VAT 20%', rate: 20, country: 'HU', region: 'HU' },
   });
 
   await prisma.shippingMethod.upsert({
     where: { code: 'STANDARD' },
     update: {},
-    create: { code: 'STANDARD', name: 'Standard Shipping', baseRate: 5 },
+    create: {
+      code: 'STANDARD',
+      name: 'Standard Shipping',
+      baseRate: 5,
+      estimatedDays: '3-5',
+      rules: { freeShippingThreshold: 100 },
+    },
   });
 
   await prisma.paymentMethod.upsert({
@@ -184,6 +231,7 @@ async function main() {
     data: [
       {
         productId: product.id,
+        customerId: customer.id,
         customerName: 'Example Customer',
         customerEmail: 'customer@example.test',
         rating: 5,
@@ -195,13 +243,15 @@ async function main() {
     skipDuplicates: true,
   });
 
-  await prisma.notification.create({
-    data: {
-      title: 'Welcome',
-      body: 'The ecommerce admin API has been seeded.',
-      module: 'dashboard',
-    },
-  });
+  if (!(await prisma.notification.findFirst({ where: { title: 'Welcome' } }))) {
+    await prisma.notification.create({
+      data: {
+        title: 'Welcome',
+        body: 'The ecommerce admin API has been seeded.',
+        module: 'dashboard',
+      },
+    });
+  }
 
   await prisma.appSettings.upsert({
     where: { singleton: true },
@@ -209,6 +259,7 @@ async function main() {
     create: {
       singleton: true,
       storeName: 'Ecommerce Admin',
+      storeDescription: 'Demo store for the admin dashboard and mobile app.',
       currency: 'USD',
       timezone: 'Europe/Budapest',
       supportEmail: 'support@example.test',

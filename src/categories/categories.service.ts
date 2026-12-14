@@ -12,6 +12,8 @@ import {
   toSkipTake,
 } from '../common/utils/pagination';
 import { toSlug } from '../common/utils/slug';
+import { resolveOrderBy } from '../common/utils/sort';
+import { bulkResult } from '../common/utils/bulk';
 import { PrismaService } from '../prisma/prisma.service';
 import {
   CategoryQueryDto,
@@ -30,6 +32,7 @@ export class CategoriesService {
     const search = containsInsensitive(query.search);
     const where: Prisma.CategoryWhereInput = {
       parentId: query.parentId,
+      active: query.active,
       OR: search
         ? [{ name: search }, { slug: search }, { description: search }]
         : undefined,
@@ -41,22 +44,58 @@ export class CategoriesService {
           parent: true,
           _count: { select: { products: true, children: true } },
         },
-        orderBy: { [query.sortField || 'createdAt']: query.sortDirection },
+        orderBy: query.sortField
+          ? resolveOrderBy(
+              query,
+              {
+                name: 'name',
+                slug: 'slug',
+                active: 'active',
+                displayOrder: 'displayOrder',
+                updatedAt: 'updatedAt',
+                createdAt: 'createdAt',
+              },
+              'displayOrder',
+            )
+          : [{ displayOrder: 'asc' }, { name: 'asc' }],
         ...toSkipTake(query),
       }),
       this.prisma.category.count({ where }),
     ]);
-    return collectionResponse(data, totalItems, query);
+    return collectionResponse(
+      data.map((row) => this.present(row)),
+      totalItems,
+      query,
+    );
+  }
+
+  async get(id: string) {
+    const category = await this.prisma.category.findUnique({
+      where: { id },
+      include: {
+        parent: true,
+        children: { orderBy: [{ displayOrder: 'asc' }, { name: 'asc' }] },
+        _count: { select: { products: true, children: true } },
+      },
+    });
+    if (!category) throw new NotFoundException('Category not found.');
+    return this.present(category);
+  }
+
+  present<T extends { description: string | null }>(category: T) {
+    return { ...category, description: category.description ?? '' };
   }
 
   async create(dto: CreateCategoryDto, audit: AuditLogInput) {
     const category = await this.prisma.category.create({
       data: {
         name: dto.name.trim(),
-        slug: toSlug(dto.slug ?? dto.name),
+        slug: toSlug(dto.slug || dto.name),
         description: dto.description,
         imageUrl: dto.imageUrl,
         parentId: dto.parentId,
+        active: dto.active ?? true,
+        displayOrder: dto.displayOrder ?? 0,
       },
     });
     await this.audit.write({
@@ -66,18 +105,23 @@ export class CategoriesService {
       targetId: category.id,
       targetLabel: category.name,
     });
-    return category;
+    return this.present(category);
   }
 
   async update(id: string, dto: UpdateCategoryDto, audit: AuditLogInput) {
+    if (dto.parentId && dto.parentId === id) {
+      throw new ConflictException('A category cannot be its own parent.');
+    }
     const category = await this.prisma.category.update({
       where: { id },
       data: {
         name: dto.name?.trim(),
-        slug: dto.slug || dto.name ? toSlug(dto.slug ?? dto.name!) : undefined,
+        slug: dto.slug || dto.name ? toSlug(dto.slug || dto.name!) : undefined,
         description: dto.description,
         imageUrl: dto.imageUrl,
         parentId: dto.parentId,
+        active: dto.active,
+        displayOrder: dto.displayOrder,
       },
     });
     await this.audit.write({
@@ -87,7 +131,7 @@ export class CategoriesService {
       targetId: category.id,
       targetLabel: category.name,
     });
-    return category;
+    return this.present(category);
   }
 
   async delete(id: string, force: boolean, audit: AuditLogInput) {
@@ -110,6 +154,11 @@ export class CategoriesService {
           data: { categoryId: null },
         });
       }
+      // Child categories move up to the deleted category's parent.
+      await tx.category.updateMany({
+        where: { parentId: id },
+        data: { parentId: category.parentId },
+      });
       await tx.category.delete({ where: { id } });
       await this.audit.write(
         {
@@ -124,6 +173,6 @@ export class CategoriesService {
       );
     });
 
-    return { success: true };
+    return bulkResult([id], [id]);
   }
 }

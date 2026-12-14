@@ -1,6 +1,6 @@
 import { PartialType } from '@nestjs/swagger';
+import { Transform } from 'class-transformer';
 import {
-  IsArray,
   IsEmail,
   IsIn,
   IsInt,
@@ -10,7 +10,23 @@ import {
   Max,
   Min,
 } from 'class-validator';
+import { Alias } from '../../common/decorators/alias.decorator';
+import { BulkIdsDto } from '../../common/dto/bulk-ids.dto';
 import { PaginationQueryDto } from '../../common/dto/pagination-query.dto';
+
+export const REVIEW_STATUSES = [
+  'pending',
+  'approved',
+  'rejected',
+  'PENDING',
+  'APPROVED',
+  'REJECTED',
+];
+
+const EmptyToUndefined = () =>
+  Transform(({ value }: { value: unknown }) =>
+    value === '' || value === 'all' ? undefined : value,
+  );
 
 export class ReviewQueryDto extends PaginationQueryDto {
   @IsOptional()
@@ -20,16 +36,26 @@ export class ReviewQueryDto extends PaginationQueryDto {
   @IsOptional()
   @IsUUID()
   productId?: string;
+
+  @EmptyToUndefined()
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(5)
+  rating?: number;
 }
 
 export class CreateReviewDto {
+  @EmptyToUndefined()
   @IsOptional()
   @IsUUID()
   productId?: string;
 
+  @Alias('authorName')
   @IsString()
   customerName!: string;
 
+  @EmptyToUndefined()
   @IsOptional()
   @IsEmail()
   customerEmail?: string;
@@ -43,29 +69,25 @@ export class CreateReviewDto {
   @IsString()
   title?: string;
 
+  @Alias('comment')
   @IsString()
   content!: string;
 
   @IsOptional()
-  @IsString()
+  @IsIn(REVIEW_STATUSES)
   status?: string;
 }
 
 export class UpdateReviewDto extends PartialType(CreateReviewDto) {}
 
 export class ReviewStatusDto {
-  @IsIn(['pending', 'approved', 'rejected', 'PENDING', 'APPROVED', 'REJECTED'])
+  @IsIn(REVIEW_STATUSES)
   status!: string;
 }
 
-export class BulkReviewStatusDto extends ReviewStatusDto {
-  @IsArray()
-  @IsUUID(undefined, { each: true })
-  ids!: string[];
+export class BulkReviewStatusDto extends BulkIdsDto {
+  @IsIn(REVIEW_STATUSES)
+  status!: string;
 }
 
-export class BulkReviewIdsDto {
-  @IsArray()
-  @IsUUID(undefined, { each: true })
-  ids!: string[];
-}
+export class BulkReviewIdsDto extends BulkIdsDto {}

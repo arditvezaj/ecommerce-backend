@@ -5,6 +5,7 @@ import { DashboardService } from './dashboard/dashboard.service';
 import { DealsService } from './deals/deals.service';
 import { NotificationsService } from './notifications/notifications.service';
 import { PaymentMethodsService } from './payment-methods/payment-methods.service';
+import { PermissionsService } from './permissions/permissions.service';
 import { ReviewsService } from './reviews/reviews.service';
 import { RolesService } from './roles/roles.service';
 import { SettingsService } from './settings/settings.service';
@@ -51,6 +52,9 @@ describe('feature use cases', () => {
 
     await expect(service.delete('brand-1', true, {})).resolves.toEqual({
       success: true,
+      count: 1,
+      affectedIds: ['brand-1'],
+      skippedIds: [],
     });
     expect(tx.product.updateMany).toHaveBeenCalledWith({
       where: { brandId: 'brand-1' },
@@ -140,7 +144,12 @@ describe('feature use cases', () => {
           title: 'Stock',
           status: 'READ',
         }),
-        updateMany: jest.fn().mockResolvedValue({ count: 3 }),
+        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+        findFirst: jest
+          .fn()
+          .mockResolvedValue({ id: 'notification-1', customerId: null }),
+        // Only notification-1 is an admin notification; notification-2 is skipped.
+        findMany: jest.fn().mockResolvedValue([{ id: 'notification-1' }]),
       },
     };
     const audit = { write: jest.fn().mockResolvedValue({}) };
@@ -148,10 +157,29 @@ describe('feature use cases', () => {
 
     await expect(service.read('notification-1', {})).resolves.toMatchObject({
       status: 'read',
+      read: true,
     });
     await expect(
       service.bulkRead(['notification-1', 'notification-2'], {}),
-    ).resolves.toEqual({ success: true, count: 3 });
+    ).resolves.toEqual({
+      success: true,
+      count: 1,
+      affectedIds: ['notification-1'],
+      skippedIds: ['notification-2'],
+    });
+    expect(prisma.notification.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ customerId: null }),
+      }),
+    );
+
+    await service.read('notification-1', {}, false);
+    expect(prisma.notification.update).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        data: { status: 'UNREAD', readAt: null },
+      }),
+    );
+    await service.read('notification-1', {});
     expect(prisma.notification.update).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({
@@ -175,6 +203,7 @@ describe('feature use cases', () => {
         },
       } as any,
       {} as any,
+      new PermissionsService({} as any),
     );
 
     await expect(service.delete('role-1', {})).rejects.toBeInstanceOf(
@@ -250,49 +279,95 @@ describe('feature use cases', () => {
     ).resolves.toMatchObject({ code: 'CARD' });
   });
 
-  it('returns dashboard metric totals and recent orders in frontend shape', async () => {
-    const service = new DashboardService({
-      $transaction: jest.fn().mockResolvedValue([
-        10,
-        25,
-        3,
-        2,
-        { _sum: { grandTotal: 1234.5 } },
-        [
-          {
-            id: 'order-1',
-            number: 'ORD-1',
-            status: 'PROCESSING',
-            grandTotal: 99.5,
-            createdAt: new Date('2026-06-29T12:00:00.000Z'),
-            customer: { name: 'Customer One' },
-          },
-        ],
-      ]),
-      order: { count: jest.fn(), aggregate: jest.fn(), findMany: jest.fn() },
-      product: { count: jest.fn() },
-      user: { count: jest.fn() },
-    } as any);
-
-    await expect(service.metrics('30d')).resolves.toEqual({
-      range: '30d',
-      totals: {
-        orders: 10,
-        products: 25,
-        users: 3,
-        lowStock: 2,
-        revenue: 1234.5,
+  it('returns dashboard metrics in the admin dashboard shape', async () => {
+    jest.useFakeTimers().setSystemTime(new Date('2026-06-30T10:00:00.000Z'));
+    const order = {
+      id: 'order-1',
+      number: 'ORD-1',
+      status: 'PROCESSING',
+      grandTotal: 99.5,
+      createdAt: new Date('2026-06-29T12:00:00.000Z'),
+      customer: { name: 'Customer One' },
+    };
+    const count = jest.fn();
+    const prisma = {
+      order: {
+        count: count
+          .mockResolvedValueOnce(10) // orders in range
+          .mockResolvedValueOnce(4), // pending orders
+        aggregate: jest
+          .fn()
+          .mockResolvedValue({ _sum: { grandTotal: 1234.5 } }),
+        findMany: jest
+          .fn()
+          .mockResolvedValueOnce([
+            {
+              createdAt: new Date('2026-06-29T12:00:00.000Z'),
+              grandTotal: 99.5,
+              paymentStatus: 'PAID',
+              status: 'PROCESSING',
+            },
+            {
+              createdAt: new Date('2026-06-30T08:00:00.000Z'),
+              grandTotal: 20,
+              paymentStatus: 'PENDING',
+              status: 'PENDING',
+            },
+          ])
+          .mockResolvedValueOnce([order]),
       },
+      product: {
+        count: jest.fn().mockResolvedValueOnce(25).mockResolvedValueOnce(2),
+        fields: { lowStockThreshold: 'lowStockThreshold' },
+        findMany: jest
+          .fn()
+          .mockResolvedValue([{ id: 'product-1', name: 'Hoodie' }]),
+      },
+      user: { count: jest.fn().mockResolvedValue(3) },
+      customer: { count: jest.fn().mockResolvedValue(7) },
+      review: { count: jest.fn().mockResolvedValue(1) },
+      orderItem: {
+        groupBy: jest.fn().mockResolvedValue([
+          {
+            productId: 'product-1',
+            _sum: { quantity: 5, totalPrice: 295 },
+          },
+        ]),
+      },
+    };
+    const audit = { latest: jest.fn().mockResolvedValue([]) };
+    const service = new DashboardService(prisma as any, audit as any);
+
+    const metrics = await service.metrics('7d', {
+      permissions: { orders: { view: true, update: true } },
+    } as any);
+    jest.useRealTimers();
+
+    expect(metrics).toMatchObject({
+      range: '7d',
+      totalRevenue: 1234.5,
+      totalOrders: 10,
+      totalCustomers: 7,
+      lowStockProducts: 2,
+      pendingOrders: 4,
+      bestSellingProducts: [
+        { productId: 'product-1', name: 'Hoodie', units: 5, revenue: 295 },
+      ],
+      recentActivity: [],
+      totals: { orders: 10, products: 25, users: 3, lowStock: 2 },
       recentOrders: [
-        {
-          id: 'order-1',
-          number: 'ORD-1',
-          customerName: 'Customer One',
-          status: 'processing',
-          grandTotal: 99.5,
-          createdAt: new Date('2026-06-29T12:00:00.000Z'),
-        },
+        { id: 'order-1', orderNumber: 'ORD-1', status: 'processing' },
       ],
     });
+    expect(metrics.salesByDay).toHaveLength(7);
+    expect(metrics.salesByDay[0].label).toBe('2026-06-24');
+    expect(metrics.salesByDay.slice(-2)).toEqual([
+      { label: '2026-06-29', revenue: 99.5, orders: 1 },
+      { label: '2026-06-30', revenue: 0, orders: 1 },
+    ]);
+    expect(metrics.roleWidgets.map((widget) => widget.title)).toEqual([
+      'Orders to process',
+      'Revenue',
+    ]);
   });
 });
