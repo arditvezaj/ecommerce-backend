@@ -65,6 +65,16 @@ enum CouponType {
   FREE_SHIPPING
 }
 
+/// Where tapping a promotion banner in the app goes.
+enum PromotionLinkType {
+  NONE
+  CATEGORY
+  BRAND
+  PRODUCT
+  SEARCH
+  FEATURED
+}
+
 enum ReviewStatus {
   PENDING
   APPROVED
@@ -448,6 +458,35 @@ model Coupon {
   usageCount        Int        @default(0)
   createdAt         DateTime   @default(now())
   updatedAt         DateTime   @updatedAt
+}
+
+/// Home-screen banner in the mobile app: deals, seasonal sales, giveaways.
+/// Shown while active and inside its optional startsAt/endsAt window.
+model Promotion {
+  id           String            @id @default(uuid()) @db.Uuid
+  slug         String            @unique
+  title        String
+  subtitle     String?
+  /// Short label above the title, e.g. "Holiday sale" or "Giveaway".
+  badge        String?
+  ctaLabel     String?
+  /// Localized copy keyed by language code, e.g. { "sq": { "title": "…", "subtitle": "…", "badge": "…", "ctaLabel": "…" } }.
+  /// The columns above are the English fallback for any missing language or field.
+  translations Json?
+  /// Colour theme key understood by the app (teal, holiday, night, gold, plum).
+  theme        String            @default("teal")
+  imageUrl     String?
+  /// Optional coupon advertised on the banner; hidden while the coupon isn't usable.
+  couponCode   String?
+  linkType     PromotionLinkType @default(NONE)
+  /// Category/brand/product slug or search text, depending on linkType.
+  linkValue    String?
+  displayOrder Int               @default(0)
+  active       Boolean           @default(true)
+  startsAt     DateTime?
+  endsAt       DateTime?
+  createdAt    DateTime          @default(now())
+  updatedAt    DateTime          @updatedAt
 }
 
 model Review {
