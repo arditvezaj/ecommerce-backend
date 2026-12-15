@@ -78,6 +78,68 @@ export class CatalogService {
     };
   }
 
+  /**
+   * Home-screen banners that are live right now. A banner advertising a coupon
+   * is hidden while that coupon can't be used (inactive, outside its dates or
+   * used up), so customers are never shown a code that fails at checkout.
+   */
+  async promotions(language?: string) {
+    const now = new Date();
+    const live = {
+      active: true,
+      OR: [{ startsAt: null }, { startsAt: { lte: now } }],
+      AND: [{ OR: [{ endsAt: null }, { endsAt: { gt: now } }] }],
+    };
+    const promotions = await this.prisma.promotion.findMany({
+      where: live,
+      orderBy: [{ displayOrder: 'asc' }, { createdAt: 'desc' }],
+    });
+    const codes = promotions
+      .map((promo) => promo.couponCode)
+      .filter((code): code is string => Boolean(code));
+    const coupons = codes.length
+      ? await this.prisma.coupon.findMany({
+          where: { code: { in: codes }, ...live },
+        })
+      : [];
+    const usable = new Map(
+      coupons
+        .filter(
+          (coupon) =>
+            coupon.usageLimit === null || coupon.usageCount < coupon.usageLimit,
+        )
+        .map((coupon) => [coupon.code, coupon]),
+    );
+
+    return promotions
+      .filter((promo) => !promo.couponCode || usable.has(promo.couponCode))
+      .map((promo) => {
+        const coupon = promo.couponCode
+          ? usable.get(promo.couponCode)
+          : undefined;
+        return {
+          id: promo.id,
+          slug: promo.slug,
+          ...localizePromotion(promo, language),
+          theme: promo.theme,
+          imageUrl: promo.imageUrl,
+          link: { type: promo.linkType, value: promo.linkValue },
+          endsAt: promo.endsAt,
+          coupon: coupon
+            ? {
+                code: coupon.code,
+                type: coupon.type,
+                value: toNumber(coupon.value),
+                minimumOrderValue:
+                  coupon.minimumOrderValue === null
+                    ? null
+                    : toNumber(coupon.minimumOrderValue),
+              }
+            : null,
+        };
+      });
+  }
+
   async categories() {
     const rows = await this.activeCategories();
     const nodes = new Map(
@@ -271,6 +333,15 @@ export class CatalogService {
     if (query.inStock) {
       and.push({ OR: [{ trackInventory: false }, { stock: { gt: 0 } }] });
     }
+    if (query.onSale) {
+      and.push({ discountPrice: { not: null } });
+    }
+    if (query.brandIds?.length) {
+      and.push({ brandId: { in: query.brandIds } });
+    }
+    if (query.brandSlug) {
+      and.push({ brand: { slug: query.brandSlug } });
+    }
     const categoryIds = await this.categoryScope(
       query.categoryId,
       query.categorySlug,
@@ -355,3 +426,44 @@ export const freeShippingThreshold = (rules: unknown): number | null => {
   );
   return Number.isFinite(value) && value > 0 ? value : null;
 };
+
+type PromotionCopy = {
+  title: string;
+  subtitle: string | null;
+  badge: string | null;
+  ctaLabel: string | null;
+};
+
+/**
+ * Banner copy in the requested language (e.g. "sq", "sr" or "sr-Latn-RS"),
+ * falling back field by field to the English columns.
+ */
+export function localizePromotion(
+  promo: PromotionCopy & { translations: unknown },
+  language?: string,
+): PromotionCopy {
+  const base: PromotionCopy = {
+    title: promo.title,
+    subtitle: promo.subtitle,
+    badge: promo.badge,
+    ctaLabel: promo.ctaLabel,
+  };
+  const code = language
+    ?.trim()
+    .toLowerCase()
+    .split(/[-_,;]/)[0];
+  const all = promo.translations;
+  if (!code || !all || typeof all !== 'object') return base;
+  const copy = (all as Record<string, unknown>)[code];
+  if (!copy || typeof copy !== 'object') return base;
+  const pick = (field: keyof PromotionCopy) => {
+    const value = (copy as Record<string, unknown>)[field];
+    return typeof value === 'string' && value.trim() ? value : base[field];
+  };
+  return {
+    title: pick('title') ?? base.title,
+    subtitle: pick('subtitle'),
+    badge: pick('badge'),
+    ctaLabel: pick('ctaLabel'),
+  };
+}

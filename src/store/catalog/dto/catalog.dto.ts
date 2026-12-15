@@ -1,4 +1,4 @@
-import { Type } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 import {
   IsBoolean,
   IsNumber,
@@ -22,6 +22,29 @@ export class StoreProductQueryDto extends PaginationQueryDto {
   @IsOptional()
   @IsUUID()
   brandId?: string;
+
+  /** Several brands at once, comma-separated ids. */
+  @IsOptional()
+  @Transform(({ value }) =>
+    typeof value === 'string'
+      ? value
+          .split(',')
+          .map((id) => id.trim())
+          .filter(Boolean)
+      : value,
+  )
+  @IsUUID('all', { each: true })
+  brandIds?: string[];
+
+  @IsOptional()
+  @IsString()
+  brandSlug?: string;
+
+  /** Only products with a discount price. */
+  @IsOptional()
+  @ToBoolean()
+  @IsBoolean()
+  onSale?: boolean;
 
   @IsOptional()
   @Type(() => Number)

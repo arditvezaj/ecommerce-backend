@@ -1,5 +1,12 @@
-import { Controller, Get, Param, ParseUUIDPipe, Query } from '@nestjs/common';
-import { ApiTags } from '@nestjs/swagger';
+import {
+  Controller,
+  Get,
+  Headers,
+  Param,
+  ParseUUIDPipe,
+  Query,
+} from '@nestjs/common';
+import { ApiQuery, ApiTags } from '@nestjs/swagger';
 import { CatalogService } from './catalog.service';
 import { StoreProductQueryDto, StoreReviewQueryDto } from './dto/catalog.dto';
 
@@ -12,6 +19,16 @@ export class CatalogController {
   @Get('config')
   config() {
     return this.catalog.config();
+  }
+
+  /** Banner copy is localized by `?lang=sq|sr|en`, else by Accept-Language; English is the fallback. */
+  @Get('promotions')
+  @ApiQuery({ name: 'lang', required: false, example: 'sq' })
+  promotions(
+    @Query('lang') lang?: string,
+    @Headers('accept-language') acceptLanguage?: string,
+  ) {
+    return this.catalog.promotions(lang || acceptLanguage);
   }
 
   @Get('categories')
