@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { randomBytes } from 'crypto';
 import { AuditLogsService } from '../../audit-logs/audit-logs.service';
@@ -12,6 +12,9 @@ import {
 } from '../common/store-presenters';
 import { StoreSettingsService } from '../common/store-settings.service';
 import type { AuthenticatedCustomer } from '../common/store.types';
+import { InvoicesService } from '../invoices/invoices.service';
+import { parseLocale } from '../invoices/locale';
+import { OrderEmailService } from '../invoices/order-email.service';
 import { CheckoutAddressDto, CheckoutDto } from './dto/checkout.dto';
 
 const MAX_ATTEMPTS = 3;
@@ -31,24 +34,34 @@ const isRetryable = (error: unknown) =>
 
 @Injectable()
 export class CheckoutService {
+  private readonly logger = new Logger(CheckoutService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly pricing: PricingService,
     private readonly audit: AuditLogsService,
     private readonly notifier: CustomerNotifierService,
     private readonly store: StoreSettingsService,
+    private readonly invoices: InvoicesService,
+    private readonly emails: OrderEmailService,
   ) {}
 
   async checkout(
     customer: AuthenticatedCustomer,
     dto: CheckoutDto,
-    context: { requestId?: string; ip?: string } = {},
+    context: {
+      requestId?: string;
+      ip?: string;
+      /** Accept-Language of the checkout request: the order's language. */
+      acceptLanguage?: string;
+    } = {},
   ) {
+    const locale = parseLocale(context.acceptLanguage);
     let order: Awaited<ReturnType<CheckoutService['place']>> | undefined;
     for (let attempt = 1; ; attempt++) {
       try {
         order = await this.prisma.$transaction(
-          (tx) => this.place(tx, customer, dto),
+          (tx) => this.place(tx, customer, dto, locale),
           {
             isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
             timeout: 15_000,
@@ -77,13 +90,31 @@ export class CheckoutService {
       targetId: order.id,
     });
 
-    return presentStoreOrder(order, await this.store.methodNames([order]));
+    // Issued right after commit, outside the checkout transaction, so the
+    // counter lock never makes checkouts conflict. A failure here does not
+    // fail the order: the email job and the download issue it on demand.
+    let invoice: { number: string; issuedAt: Date } | null = null;
+    try {
+      invoice = await this.invoices.issue(order.id);
+    } catch (error) {
+      this.logger.error(
+        `Invoice issue failed for order ${order.number}: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+    // The confirmation email was queued with the order; send it in the background.
+    this.emails.kick();
+
+    return presentStoreOrder(
+      { ...order, invoice },
+      await this.store.methodNames([order]),
+    );
   }
 
   private async place(
     tx: Prisma.TransactionClient,
     customer: AuthenticatedCustomer,
     dto: CheckoutDto,
+    locale: string | null = null,
   ) {
     const issues: string[] = [];
     const shippingAddress = await this.resolveAddress(tx, customer.id, dto);
@@ -171,6 +202,7 @@ export class CheckoutService {
         customerNote: dto.note?.trim() || undefined,
         shippingMethodId: dto.shippingMethodId,
         paymentMethodId: paymentMethod!.id,
+        locale,
         items: {
           create: quote.items.map((item) => ({
             productId: item.productId,
@@ -199,6 +231,9 @@ export class CheckoutService {
     });
 
     await tx.cartItem.deleteMany({ where: { customerId: customer.id } });
+    // Committed with the order: exactly one confirmation per order, and it
+    // survives a crash right after checkout.
+    await this.emails.enqueueOrderConfirmation(tx, order.id, customer.email);
     return order;
   }
 

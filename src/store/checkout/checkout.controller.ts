@@ -1,4 +1,11 @@
-import { Body, Controller, Post, Req, UseGuards } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Headers,
+  Post,
+  Req,
+  UseGuards,
+} from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { CurrentCustomer } from '../auth/current-customer.decorator';
@@ -23,10 +30,12 @@ export class CheckoutController {
     @CurrentCustomer() customer: AuthenticatedCustomer,
     @Body() dto: CheckoutDto,
     @Req() req: CustomerRequest,
+    @Headers('accept-language') acceptLanguage?: string,
   ) {
     return this.checkout.checkout(customer, dto, {
       requestId: req.requestId,
       ip: req.ip,
+      acceptLanguage,
     });
   }
 }

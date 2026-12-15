@@ -62,8 +62,9 @@ Login, register and refresh are rate-limited (10 per minute per IP).
   - `PATCH` and `DELETE /store/cart/items/:id`, `DELETE /store/cart`.
   - `POST /store/cart/merge` `{ items: [...] }` merges a guest cart kept on the device into the server cart after login.
 - **Coupons:** `POST /store/coupons/validate` `{ code }`
-- **Checkout:** `POST /store/checkout` `{ addressId | shippingAddress, billingAddress?, shippingMethodId, paymentMethodId, couponCode?, note? }`. It re-prices the cart, reserves stock, records the coupon use, creates a `pending` order and clears the cart. Validation problems return 400 with an `issues[]` list.
+- **Checkout:** `POST /store/checkout` `{ addressId | shippingAddress, billingAddress?, shippingMethodId, paymentMethodId, couponCode?, note? }`. It re-prices the cart, reserves stock, records the coupon use, creates a `pending` order and clears the cart. Validation problems return 400 with an `issues[]` list. The request's `Accept-Language` (`sq`, `sr` or `en`) is saved on the order and sets the language of its invoice and confirmation email; the order response already includes `invoice`.
 - **Orders:** `GET /store/orders`, `GET /store/orders/:id`, and `POST /store/orders/:id/cancel`. Cancelling is allowed while `canCancel` is true (pending, or processing and unpaid).
+- **Invoices:** see [Invoices](#invoices) below.
 - **Addresses:** CRUD on `/store/addresses`, plus `PATCH /store/addresses/:id/default`
 - **Wishlist:** `GET /store/wishlist`, `POST /store/wishlist` `{ productId }`, `DELETE /store/wishlist/:productId`
 - **Reviews:** `POST /store/products/:id/reviews` `{ rating, title?, comment }` creates a review in moderation (one per product). `GET /store/reviews/mine`
@@ -71,6 +72,47 @@ Login, register and refresh are rate-limited (10 per minute per IP).
   - `GET /store/notifications` includes `unreadCount`.
   - `GET /store/notifications/unread-count`.
   - `PATCH /store/notifications/:id/read`, `POST /store/notifications/read-all`, `DELETE /store/notifications/:id`.
+
+## Invoices
+
+Every order placed through `POST /store/checkout` gets an invoice **at order
+time** (not at payment), and the customer is emailed an order confirmation with
+the invoice PDF attached. Orders now carry:
+
+```ts
+invoice: { number: string; issuedAt: string; url: string } | null
+// e.g. { number: "INV-000123", issuedAt: "2026-12-15T09:30:05.000Z",
+//        url: "/store/orders/<id>/invoice" }
+```
+
+`null` means no invoice was issued (orders created outside the app, or a rare
+failure right after checkout). Hide the invoice button then.
+
+- `GET /store/orders/:id/invoice` (Bearer) returns `application/pdf` with
+  `Content-Disposition: attachment; filename="invoice-<number>.pdf"`. It returns
+  404 for orders that don't exist or belong to someone else, and 401 without a token.
+- `POST /store/orders/:id/invoice/link` (Bearer) returns `{ url, expiresAt }`:
+  an absolute URL that downloads the same PDF **without** the Authorization
+  header, valid for **5 minutes**. Use it to open the PDF in the browser or share
+  sheet. Request a fresh link each time; don't store it.
+
+The invoice number and date never change. The PDF is generated from the stored
+order, so totals match the order exactly. It is written in the order's language
+(Serbian in Latin script). Cancelled and refunded orders keep their invoice,
+which is marked CANCELLED / REFUNDED with a note (no separate credit note).
+
+```ts
+// Expo: open in the browser via a signed link
+const { url } = (await api.post(`/store/orders/${order.id}/invoice/link`)).data;
+await WebBrowser.openBrowserAsync(url);
+
+// or download with the Bearer header and share
+const file = FileSystem.cacheDirectory + `invoice-${order.invoice.number}.pdf`;
+await FileSystem.downloadAsync(API_URL + order.invoice.url, file, {
+  headers: { Authorization: `Bearer ${accessToken}` },
+});
+await Sharing.shareAsync(file, { mimeType: 'application/pdf' });
+```
 
 ## Push notifications
 
@@ -91,5 +133,5 @@ linking. Tokens Expo reports as unregistered are removed automatically.
 ## Not included yet
 
 - Payment capture: orders are created with `paymentStatus: pending`. A payment provider (Stripe, etc.) plugs in at the marked extension point in `src/store/checkout/checkout.service.ts`.
-- Forgot-password and email verification (needs a mail provider).
+- Forgot-password and email verification. SMTP is now configured for order emails (`SMTP_*` in `.env`), so these can reuse `MailService`.
 - Guest checkout: guests keep a cart on the device and merge it after login.

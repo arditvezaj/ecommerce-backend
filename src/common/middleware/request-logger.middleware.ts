@@ -14,7 +14,8 @@ export class RequestLoggerMiddleware implements NestMiddleware {
         JSON.stringify({
           requestId: req.requestId,
           method: req.method,
-          path: req.originalUrl,
+          // Signed download links carry a token in the query: keep it out of logs.
+          path: req.originalUrl.replace(/([?&]token=)[^&]*/g, '$1[redacted]'),
           statusCode: res.statusCode,
           durationMs: Date.now() - startedAt,
           userId: req.user?.id,

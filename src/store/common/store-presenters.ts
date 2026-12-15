@@ -1,4 +1,5 @@
 import { toNullableNumber, toNumber } from '../../common/utils/number';
+import { presentInvoiceRef } from '../invoices/invoice-ref';
 
 export interface RatingSummary {
   average: number;
@@ -114,6 +115,7 @@ export const STORE_ORDER_INCLUDE = {
     },
   },
   timeline: { orderBy: { createdAt: 'asc' as const } },
+  invoice: { select: { number: true, issuedAt: true } },
 };
 
 export interface MethodNames {
@@ -168,6 +170,7 @@ export function presentStoreOrder(order: any, methods?: MethodNames) {
       happenedAt: event.createdAt,
     })),
     canCancel: canCustomerCancel(order),
+    invoice: presentInvoiceRef(order.id, order.invoice),
     createdAt: order.createdAt,
     updatedAt: order.updatedAt,
   };

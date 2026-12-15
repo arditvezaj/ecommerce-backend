@@ -14,6 +14,7 @@ import { CustomersModule } from './customers/customers.module';
 import { DashboardModule } from './dashboard/dashboard.module';
 import { DealsModule } from './deals/deals.module';
 import { InventoryModule } from './inventory/inventory.module';
+import { MailModule } from './mail/mail.module';
 import { MediaModule } from './media/media.module';
 import { NotificationsModule } from './notifications/notifications.module';
 import { OrdersModule } from './orders/orders.module';
@@ -42,6 +43,7 @@ import { UsersModule } from './users/users.module';
     PrismaModule,
     PermissionsModule,
     PushModule,
+    MailModule,
     AuthModule,
     DashboardModule,
     ProductsModule,

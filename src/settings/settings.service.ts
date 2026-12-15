@@ -118,6 +118,9 @@ export class SettingsService {
       currency: dto.currency?.toUpperCase(),
       timezone: dto.timezone,
       supportEmail: dto.supportEmail === '' ? null : dto.supportEmail,
+      storeAddress: dto.storeAddress === '' ? null : dto.storeAddress?.trim(),
+      taxNumber: dto.taxNumber === '' ? null : dto.taxNumber?.trim(),
+      defaultLocale: dto.defaultLocale,
       defaultWarehouseId:
         dto.defaultWarehouseId === '' ? null : dto.defaultWarehouseId,
       orderApprovalThreshold: dto.orderApprovalThreshold,

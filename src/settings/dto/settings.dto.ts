@@ -1,6 +1,7 @@
 import {
   IsBoolean,
   IsEmail,
+  IsIn,
   IsNumber,
   IsObject,
   IsOptional,
@@ -68,6 +69,23 @@ export class UpdateSettingsDto {
   @IsOptional()
   @IsBoolean()
   lowStockDigestEnabled?: boolean;
+
+  /** Seller address printed on invoices (multi-line). Empty string clears it. */
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  storeAddress?: string;
+
+  /** Tax / business registration number printed on invoices. */
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  taxNumber?: string;
+
+  /** Invoice/email language when an order has none (sq, sr or en). */
+  @IsOptional()
+  @IsIn(['sq', 'sr', 'en'])
+  defaultLocale?: string;
 
   @IsOptional()
   @IsObject()

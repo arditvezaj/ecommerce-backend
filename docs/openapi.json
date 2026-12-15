@@ -3321,6 +3321,38 @@
         ]
       }
     },
+    "/store/promotions": {
+      "get": {
+        "operationId": "CatalogController_promotions",
+        "parameters": [
+          {
+            "name": "lang",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "example": "sq",
+              "type": "string"
+            }
+          },
+          {
+            "name": "accept-language",
+            "required": true,
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "store-catalog"
+        ]
+      }
+    },
     "/store/categories": {
       "get": {
         "operationId": "CatalogController_categories",
@@ -3681,7 +3713,16 @@
     "/store/checkout": {
       "post": {
         "operationId": "CheckoutController_place",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "accept-language",
+            "required": true,
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -3787,6 +3828,85 @@
             "bearer": []
           }
         ],
+        "tags": [
+          "store-orders"
+        ]
+      }
+    },
+    "/store/orders/{id}/invoice": {
+      "get": {
+        "operationId": "StoreInvoicesController_download",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Invoice PDF (attachment)."
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "store-orders"
+        ]
+      }
+    },
+    "/store/orders/{id}/invoice/link": {
+      "post": {
+        "operationId": "StoreInvoicesController_link",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "{ url, expiresAt }; the url is valid for 300 seconds."
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "store-orders"
+        ]
+      }
+    },
+    "/store/invoices/download": {
+      "get": {
+        "operationId": "StoreInvoiceLinksController_download",
+        "parameters": [
+          {
+            "name": "token",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
         "tags": [
           "store-orders"
         ]

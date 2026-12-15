@@ -10,6 +10,8 @@ export const COMPANY = {
     'Outdoor apparel, footwear and gear for city and trail. Three warehouses across Central Europe, shipping EU-wide.',
   storefrontUrl: 'https://shop.northwind.example.test',
   supportEmail: 'support@example.test',
+  storeAddress: 'Váci út 18\n1056 Budapest\nHungary',
+  taxNumber: 'HU12345678',
   currency: 'USD',
   timezone: 'Europe/Budapest',
 };

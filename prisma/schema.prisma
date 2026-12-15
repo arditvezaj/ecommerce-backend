@@ -86,6 +86,14 @@ enum NotificationStatus {
   READ
 }
 
+enum EmailJobStatus {
+  PENDING
+  SENDING
+  SENT
+  FAILED
+  SKIPPED
+}
+
 enum CustomerStatus {
   ACTIVE
   SUSPENDED
@@ -410,8 +418,13 @@ model Order {
   couponCode        String?
   shippingMethodId  String?              @db.Uuid
   paymentMethodId   String?              @db.Uuid
+  /// Customer's language at checkout (sq, sr or en), from Accept-Language.
+  /// Invoices and order emails use it; null falls back to the store default.
+  locale            String?
   items             OrderItem[]
   timeline          OrderTimelineEvent[]
+  invoice           Invoice?
+  emailJobs         EmailJob[]
   createdAt         DateTime             @default(now())
   updatedAt         DateTime             @updatedAt
 }
@@ -441,6 +454,56 @@ model OrderTimelineEvent {
   actorId   String?  @db.Uuid
   metadata  Json     @default("{}")
   createdAt DateTime @default(now())
+}
+
+/// One invoice per order. The number is assigned once, from a gapless counter
+/// (DocumentSequence), and never changes; seller and buyer details are frozen
+/// at issue time so regenerating the PDF always gives the same document.
+model Invoice {
+  id        String   @id @default(uuid()) @db.Uuid
+  orderId   String   @unique @db.Uuid
+  order     Order    @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  sequence  Int      @unique
+  number    String   @unique
+  issuedAt  DateTime
+  locale    String
+  currency  String
+  /// { name, address, taxNumber, email, logoUrl, timezone } at issue time.
+  seller    Json
+  /// { name, email } at issue time.
+  buyer     Json
+  createdAt DateTime @default(now())
+}
+
+/// Gapless counters for numbered documents ("invoice"). Incremented under a
+/// row lock inside the issuing transaction, so a rollback releases the number.
+model DocumentSequence {
+  name      String   @id
+  value     Int      @default(0)
+  updatedAt DateTime @updatedAt
+}
+
+/// Outbox for transactional email, drained by a background worker. The unique
+/// (orderId, kind) pair guarantees one email of each kind per order.
+model EmailJob {
+  id            String         @id @default(uuid()) @db.Uuid
+  orderId       String         @db.Uuid
+  order         Order          @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  kind          String
+  recipient     String
+  status        EmailJobStatus @default(PENDING)
+  attempts      Int            @default(0)
+  maxAttempts   Int            @default(6)
+  nextAttemptAt DateTime       @default(now())
+  lockedAt      DateTime?
+  lastError     String?
+  messageId     String?
+  sentAt        DateTime?
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+
+  @@unique([orderId, kind])
+  @@index([status, nextAttemptAt])
 }
 
 model Coupon {
@@ -546,6 +609,12 @@ model AppSettings {
   currency               String     @default("USD")
   timezone               String     @default("UTC")
   supportEmail           String?
+  /// Seller address printed on invoices (multi-line text).
+  storeAddress           String?
+  /// Tax / business registration number printed on invoices.
+  taxNumber              String?
+  /// Language for invoices and emails when an order has none: sq, sr or en.
+  defaultLocale          String     @default("en")
   defaultWarehouseId     String?    @db.Uuid
   defaultWarehouse       Warehouse? @relation(fields: [defaultWarehouseId], references: [id])
   metadata               Json       @default("{}")

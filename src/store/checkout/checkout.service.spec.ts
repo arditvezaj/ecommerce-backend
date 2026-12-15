@@ -79,14 +79,26 @@ const setup = (quoteValue: any = quote()) => {
       .fn()
       .mockResolvedValue({ shipping: new Map(), payment: new Map() }),
   };
+  const invoices = {
+    issue: jest.fn().mockResolvedValue({
+      number: 'INV-000042',
+      issuedAt: new Date('2026-12-15T10:00:00Z'),
+    }),
+  };
+  const emails = {
+    enqueueOrderConfirmation: jest.fn().mockResolvedValue(undefined),
+    kick: jest.fn(),
+  };
   const service = new CheckoutService(
     prisma as any,
     pricing as any,
     audit as any,
     notifier as any,
     store as any,
+    invoices as any,
+    emails as any,
   );
-  return { service, tx, prisma, pricing, audit, notifier };
+  return { service, tx, prisma, pricing, audit, notifier, invoices, emails };
 };
 
 describe('CheckoutService', () => {
@@ -136,6 +148,49 @@ describe('CheckoutService', () => {
       canCancel: true,
     });
     expect(order).not.toHaveProperty('internalNotes');
+  });
+
+  it('saves the language, queues one confirmation email and returns the invoice', async () => {
+    const { service, tx, invoices, emails } = setup();
+    const order = await service.checkout(customer, dto, {
+      acceptLanguage: 'sr-Latn-RS,sr;q=0.9,en;q=0.8',
+    });
+
+    expect(tx.order.create.mock.calls[0][0].data.locale).toBe('sr');
+    // Queued inside the checkout transaction, sent in the background.
+    expect(emails.enqueueOrderConfirmation).toHaveBeenCalledWith(
+      tx,
+      'order-1',
+      'c@example.test',
+    );
+    expect(emails.kick).toHaveBeenCalledTimes(1);
+    expect(invoices.issue).toHaveBeenCalledWith('order-1');
+    expect(order.invoice).toEqual({
+      number: 'INV-000042',
+      issuedAt: '2026-12-15T10:00:00.000Z',
+      url: '/store/orders/order-1/invoice',
+    });
+  });
+
+  it('stores no language when Accept-Language has none we support', async () => {
+    const { service, tx } = setup();
+    await service.checkout(customer, dto, { acceptLanguage: 'de-DE,fr;q=0.5' });
+    expect(tx.order.create.mock.calls[0][0].data.locale).toBeNull();
+  });
+
+  it('still places the order when issuing the invoice fails', async () => {
+    const { service, invoices, emails } = setup();
+    invoices.issue.mockRejectedValue(new Error('db hiccup'));
+    const order = await service.checkout(customer, dto);
+    expect(order.invoice).toBeNull();
+    expect(emails.kick).toHaveBeenCalled();
+  });
+
+  it('does not queue an email when checkout fails', async () => {
+    const { service, emails } = setup(quote({ items: [] }));
+    await expect(service.checkout(customer, dto as any)).rejects.toThrow();
+    expect(emails.enqueueOrderConfirmation).not.toHaveBeenCalled();
+    expect(emails.kick).not.toHaveBeenCalled();
   });
 
   it('rejects an empty cart without touching stock', async () => {

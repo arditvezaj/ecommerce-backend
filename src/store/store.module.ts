@@ -17,6 +17,13 @@ import { CheckoutService } from './checkout/checkout.service';
 import { StoreSettingsService } from './common/store-settings.service';
 import { DevicesController } from './devices/devices.controller';
 import { DevicesService } from './devices/devices.service';
+import { InvoicesService } from './invoices/invoices.service';
+import { LogoLoader } from './invoices/logo-loader';
+import { OrderEmailService } from './invoices/order-email.service';
+import {
+  StoreInvoiceLinksController,
+  StoreInvoicesController,
+} from './invoices/store-invoices.controller';
 import { StoreNotificationsController } from './notifications/store-notifications.controller';
 import { StoreNotificationsService } from './notifications/store-notifications.service';
 import { StoreOrdersController } from './orders/store-orders.controller';
@@ -38,6 +45,8 @@ import { WishlistService } from './wishlist/wishlist.service';
     CartController,
     CheckoutController,
     StoreOrdersController,
+    StoreInvoicesController,
+    StoreInvoiceLinksController,
     AddressesController,
     WishlistController,
     StoreReviewsController,
@@ -58,6 +67,9 @@ import { WishlistService } from './wishlist/wishlist.service';
     StoreReviewsService,
     StoreNotificationsService,
     DevicesService,
+    LogoLoader,
+    InvoicesService,
+    OrderEmailService,
   ],
 })
 export class StoreModule {}
