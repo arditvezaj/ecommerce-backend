@@ -51,11 +51,48 @@ export class PermissionsService {
     return merged;
   }
 
+  /**
+   * Normalizes a stored or client-supplied permission map. Accepts both the
+   * canonical boolean form (`{ products: { view: true } }`) and the action
+   * list form used by the admin dashboard (`{ products: ['view'] }`).
+   */
   asPermissionMap(value: unknown): PermissionMap {
     if (!value || typeof value !== 'object' || Array.isArray(value)) {
       return {};
     }
 
-    return value;
+    const map: PermissionMap = {};
+    for (const [module, actions] of Object.entries(
+      value as Record<string, unknown>,
+    )) {
+      const typedModule = module as PermissionModule;
+      if (Array.isArray(actions)) {
+        map[typedModule] = Object.fromEntries(
+          actions
+            .filter((action): action is string => typeof action === 'string')
+            .map((action) => [action, true]),
+        );
+      } else if (actions && typeof actions === 'object') {
+        map[typedModule] = Object.fromEntries(
+          Object.entries(actions as Record<string, unknown>)
+            .filter(([, enabled]) => typeof enabled === 'boolean')
+            .map(([action, enabled]) => [action, enabled as boolean]),
+        );
+      }
+    }
+    return map;
+  }
+
+  /** Converts a permission map to the action-list form: `{ products: ['view'] }`. */
+  toActionLists(value: unknown): Record<string, PermissionAction[]> {
+    const map = this.asPermissionMap(value);
+    return Object.fromEntries(
+      Object.entries(map).map(([module, actions]) => [
+        module,
+        Object.entries(actions ?? {})
+          .filter(([, enabled]) => enabled)
+          .map(([action]) => action as PermissionAction),
+      ]),
+    );
   }
 }

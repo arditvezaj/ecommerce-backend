@@ -1,13 +1,20 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
-import { Prisma } from '@prisma/client';
+import {
+  BadRequestException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import { Prisma, type Coupon, type CouponType } from '@prisma/client';
 import { AuditLogsService } from '../audit-logs/audit-logs.service';
 import type { AuditLogInput } from '../audit-logs/audit-log.types';
+import { bulkResult } from '../common/utils/bulk';
 import { csvExport, toCsv } from '../common/utils/csv';
+import { toNullableNumber, toNumber } from '../common/utils/number';
 import {
   collectionResponse,
   containsInsensitive,
   toSkipTake,
 } from '../common/utils/pagination';
+import { resolveOrderBy } from '../common/utils/sort';
 import { PrismaService } from '../prisma/prisma.service';
 import {
   BulkDealActiveDto,
@@ -15,6 +22,19 @@ import {
   DealQueryDto,
   UpdateDealDto,
 } from './dto/deal.dto';
+
+const SORT_FIELDS = {
+  name: 'name',
+  code: 'code',
+  type: 'type',
+  value: 'value',
+  active: 'active',
+  usageCount: 'usageCount',
+  startsAt: 'startsAt',
+  endsAt: 'endsAt',
+  updatedAt: 'updatedAt',
+  createdAt: 'createdAt',
+};
 
 @Injectable()
 export class DealsService {
@@ -28,7 +48,7 @@ export class DealsService {
     const [rows, totalItems] = await this.prisma.$transaction([
       this.prisma.coupon.findMany({
         where,
-        orderBy: { [query.sortField || 'createdAt']: query.sortDirection },
+        orderBy: resolveOrderBy(query, SORT_FIELDS),
         ...toSkipTake(query),
       }),
       this.prisma.coupon.count({ where }),
@@ -40,9 +60,17 @@ export class DealsService {
     );
   }
 
+  async get(id: string) {
+    const deal = await this.prisma.coupon.findUnique({ where: { id } });
+    if (!deal) throw new NotFoundException('Deal not found.');
+    return this.present(deal);
+  }
+
   async create(dto: CreateDealDto, audit: AuditLogInput) {
     this.validate(dto);
-    const deal = await this.prisma.coupon.create({ data: this.data(dto) });
+    const deal = await this.prisma.coupon.create({
+      data: this.data(dto) as Prisma.CouponUncheckedCreateInput,
+    });
     await this.audit.write({
       ...audit,
       action: 'create',
@@ -54,7 +82,9 @@ export class DealsService {
   }
 
   async update(id: string, dto: UpdateDealDto, audit: AuditLogInput) {
-    this.validate(dto);
+    const existing = await this.prisma.coupon.findUnique({ where: { id } });
+    if (!existing) throw new NotFoundException('Deal not found.');
+    this.validate(dto, existing);
     const deal = await this.prisma.coupon.update({
       where: { id },
       data: this.data(dto),
@@ -78,41 +108,45 @@ export class DealsService {
       targetId: id,
       targetLabel: deal.code,
     });
-    return { success: true };
+    return bulkResult([id], [id]);
   }
 
   async bulkDelete(ids: string[], audit: AuditLogInput) {
-    const result = await this.prisma.coupon.deleteMany({
-      where: { id: { in: ids } },
-    });
-    await this.audit.write({
-      ...audit,
-      action: 'delete',
-      module: 'coupons',
-      metadata: { ids, count: result.count },
-    });
-    return { success: true, count: result.count };
+    const existing = await this.existingIds(ids);
+    if (existing.length) {
+      await this.prisma.coupon.deleteMany({ where: { id: { in: existing } } });
+      await this.audit.write({
+        ...audit,
+        action: 'delete',
+        module: 'coupons',
+        metadata: { ids: existing, count: existing.length },
+      });
+    }
+    return bulkResult(ids, existing);
   }
 
   async bulkActive(dto: BulkDealActiveDto, audit: AuditLogInput) {
-    const result = await this.prisma.coupon.updateMany({
-      where: { id: { in: dto.ids } },
-      data: { active: dto.active },
-    });
-    await this.audit.write({
-      ...audit,
-      action: 'update',
-      module: 'coupons',
-      metadata: { ids: dto.ids, active: dto.active, count: result.count },
-    });
-    return { success: true, count: result.count };
+    const existing = await this.existingIds(dto.ids);
+    if (existing.length) {
+      await this.prisma.coupon.updateMany({
+        where: { id: { in: existing } },
+        data: { active: dto.active },
+      });
+      await this.audit.write({
+        ...audit,
+        action: 'update',
+        module: 'coupons',
+        metadata: { ids: existing, active: dto.active, count: existing.length },
+      });
+    }
+    return bulkResult(dto.ids, existing);
   }
 
   async export(query: DealQueryDto, audit: AuditLogInput) {
     const rows = await this.prisma.coupon.findMany({
       where: this.where(query),
       take: 5000,
-      orderBy: { createdAt: 'desc' },
+      orderBy: resolveOrderBy(query, SORT_FIELDS),
     });
     await this.audit.write({ ...audit, action: 'export', module: 'coupons' });
     return csvExport(
@@ -124,47 +158,91 @@ export class DealsService {
           { key: 'name', header: 'Name' },
           { key: 'type', header: 'Type' },
           { key: 'value', header: 'Value' },
+          { key: 'minimumOrderValue', header: 'Minimum Order Value' },
           { key: 'active', header: 'Active' },
           { key: 'usageCount', header: 'Usage Count' },
+          { key: 'usageLimit', header: 'Usage Limit' },
+          { key: 'startsAt', header: 'Starts At' },
+          { key: 'endsAt', header: 'Ends At' },
         ],
       ),
     );
   }
 
-  private validate(dto: Partial<CreateDealDto>) {
-    const type = dto.type?.toUpperCase();
-    if (type === 'PERCENTAGE' && dto.value !== undefined && dto.value > 100) {
+  /** Maps client deal types ('fixed', 'fixed_amount', ...) to the stored enum. */
+  toCouponType(type: string): CouponType {
+    const normalized = type.trim().toUpperCase();
+    return (normalized === 'FIXED' ? 'FIXED_AMOUNT' : normalized) as CouponType;
+  }
+
+  present(deal: Coupon) {
+    const type =
+      deal.type === 'FIXED_AMOUNT' ? 'fixed' : String(deal.type).toLowerCase();
+    return {
+      ...deal,
+      description: deal.description ?? '',
+      type,
+      value: toNumber(deal.value),
+      minimumOrderValue: toNullableNumber(deal.minimumOrderValue),
+    };
+  }
+
+  private validate(dto: Partial<CreateDealDto>, existing?: Coupon) {
+    const type = dto.type ? this.toCouponType(dto.type) : existing?.type;
+    const value =
+      dto.value !== undefined
+        ? dto.value
+        : existing
+          ? toNumber(existing.value)
+          : undefined;
+    if (type === 'PERCENTAGE' && value !== undefined && value > 100) {
       throw new BadRequestException('Percentage deals cannot exceed 100%.');
+    }
+
+    const startsAt =
+      dto.startsAt !== undefined ? dto.startsAt : existing?.startsAt;
+    const endsAt = dto.endsAt !== undefined ? dto.endsAt : existing?.endsAt;
+    if (startsAt && endsAt && new Date(endsAt) <= new Date(startsAt)) {
+      throw new BadRequestException('endsAt must be after startsAt.');
     }
   }
 
-  private data(dto: Partial<CreateDealDto>): Prisma.CouponUncheckedCreateInput {
+  private async existingIds(ids: string[]) {
+    const rows = await this.prisma.coupon.findMany({
+      where: { id: { in: ids } },
+      select: { id: true },
+    });
+    return rows.map((row) => row.id);
+  }
+
+  private data(dto: Partial<CreateDealDto>): Prisma.CouponUncheckedUpdateInput {
+    const date = (value: string | null | undefined) =>
+      value === undefined ? undefined : value === null ? null : new Date(value);
     return {
       code: dto.code?.trim().toUpperCase(),
       name: dto.name?.trim(),
-      type: dto.type?.toUpperCase() as any,
+      description: dto.description,
+      type: dto.type ? this.toCouponType(dto.type) : undefined,
       value: dto.value,
+      minimumOrderValue: dto.minimumOrderValue,
       active: dto.active,
-      startsAt: dto.startsAt ? new Date(dto.startsAt) : undefined,
-      endsAt: dto.endsAt ? new Date(dto.endsAt) : undefined,
+      startsAt: date(dto.startsAt),
+      endsAt: date(dto.endsAt),
       usageLimit: dto.usageLimit,
-    } as Prisma.CouponUncheckedCreateInput;
+    };
   }
 
   private where(query: DealQueryDto): Prisma.CouponWhereInput {
     const search = containsInsensitive(query.search);
     return {
       active: query.active,
-      type: query.type?.toUpperCase() as any,
-      OR: search ? [{ code: search }, { name: search }] : undefined,
-    };
-  }
-
-  private present(deal: any) {
-    return {
-      ...deal,
-      type: String(deal.type).toLowerCase(),
-      value: Number(deal.value),
+      type:
+        query.type && query.type !== 'all'
+          ? this.toCouponType(query.type)
+          : undefined,
+      OR: search
+        ? [{ code: search }, { name: search }, { description: search }]
+        : undefined,
     };
   }
 }

@@ -63,6 +63,24 @@ export class HttpExceptionFilter implements ExceptionFilter {
         };
       }
 
+      if (exception.code === 'P2003') {
+        return {
+          status: HttpStatus.CONFLICT,
+          code: ERROR_CODES.CONFLICT,
+          message: 'The record is referenced by other records.',
+          issues: exception.meta,
+        };
+      }
+
+      if (exception.code === 'P2034') {
+        return {
+          status: HttpStatus.CONFLICT,
+          code: ERROR_CODES.CONFLICT,
+          message:
+            'The request conflicted with a concurrent update. Please retry.',
+        };
+      }
+
       if (exception.code === 'P2025') {
         return {
           status: HttpStatus.NOT_FOUND,

@@ -3,7 +3,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { Prisma } from '@prisma/client';
+import { Prisma, Role } from '@prisma/client';
 import { AuditLogsService } from '../audit-logs/audit-logs.service';
 import type { AuditLogInput } from '../audit-logs/audit-log.types';
 import {
@@ -11,14 +11,25 @@ import {
   containsInsensitive,
   toSkipTake,
 } from '../common/utils/pagination';
+import { resolveOrderBy } from '../common/utils/sort';
+import { PermissionsService } from '../permissions/permissions.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreateRoleDto, RoleQueryDto, UpdateRoleDto } from './dto/role.dto';
+
+const SORT_FIELDS = {
+  name: 'name',
+  system: 'system',
+  createdAt: 'createdAt',
+  updatedAt: 'updatedAt',
+  users: (direction: 'asc' | 'desc') => ({ users: { _count: direction } }),
+};
 
 @Injectable()
 export class RolesService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly audit: AuditLogsService,
+    private readonly permissions: PermissionsService,
   ) {}
 
   async list(query: RoleQueryDto) {
@@ -30,12 +41,25 @@ export class RolesService {
       this.prisma.role.findMany({
         where,
         include: { _count: { select: { users: true } } },
-        orderBy: { [query.sortField || 'createdAt']: query.sortDirection },
+        orderBy: resolveOrderBy(query, SORT_FIELDS),
         ...toSkipTake(query),
       }),
       this.prisma.role.count({ where }),
     ]);
-    return collectionResponse(data, totalItems, query);
+    return collectionResponse(
+      data.map((role) => this.present(role)),
+      totalItems,
+      query,
+    );
+  }
+
+  async get(id: string) {
+    const role = await this.prisma.role.findUnique({
+      where: { id },
+      include: { _count: { select: { users: true } } },
+    });
+    if (!role) throw new NotFoundException('Role not found.');
+    return this.present(role);
   }
 
   async create(dto: CreateRoleDto, audit: AuditLogInput) {
@@ -43,8 +67,9 @@ export class RolesService {
       data: {
         name: dto.name.trim(),
         description: dto.description,
-        permissions: (dto.permissions ?? {}) as Prisma.InputJsonValue,
-        system: dto.system ?? false,
+        permissions: this.permissions.asPermissionMap(dto.permissions ?? {}),
+        // System roles are seeded; they cannot be created through the API.
+        system: false,
       },
     });
     await this.audit.write({
@@ -54,17 +79,28 @@ export class RolesService {
       targetId: role.id,
       targetLabel: role.name,
     });
-    return role;
+    return this.present(role);
   }
 
   async update(id: string, dto: UpdateRoleDto, audit: AuditLogInput) {
+    const existing = await this.prisma.role.findUnique({ where: { id } });
+    if (!existing) throw new NotFoundException('Role not found.');
+    const name = dto.name?.trim();
+    if (existing.system && name !== undefined && name !== existing.name) {
+      throw new ConflictException('System roles cannot be renamed.');
+    }
+
     const role = await this.prisma.role.update({
       where: { id },
       data: {
-        name: dto.name?.trim(),
+        name,
         description: dto.description,
-        permissions: dto.permissions as Prisma.InputJsonValue | undefined,
-        system: dto.system,
+        permissions:
+          dto.permissions !== undefined
+            ? (this.permissions.asPermissionMap(
+                dto.permissions,
+              ) as Prisma.InputJsonValue)
+            : undefined,
       },
     });
     await this.audit.write({
@@ -74,7 +110,7 @@ export class RolesService {
       targetId: role.id,
       targetLabel: role.name,
     });
-    return role;
+    return this.present(role);
   }
 
   async delete(id: string, audit: AuditLogInput) {
@@ -95,6 +131,17 @@ export class RolesService {
       targetId: id,
       targetLabel: role.name,
     });
-    return { success: true };
+    return { success: true, count: 1, affectedIds: [id], skippedIds: [] };
+  }
+
+  /** `permissions` uses the dashboard's action-list form; `permissionMap` the boolean form. */
+  present(role: Role & { _count?: { users: number } }) {
+    return {
+      ...role,
+      description: role.description ?? '',
+      permissions: this.permissions.toActionLists(role.permissions),
+      permissionMap: this.permissions.asPermissionMap(role.permissions),
+      userCount: role._count?.users,
+    };
   }
 }

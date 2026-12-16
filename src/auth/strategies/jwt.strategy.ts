@@ -8,7 +8,9 @@ import type { AuthenticatedUser } from '../../common/types';
 
 interface JwtPayload {
   sub: string;
-  email: string;
+  email?: string;
+  /** Token audience: admin tokens omit it or use 'admin'; customer tokens use 'customer'. */
+  typ?: string;
 }
 
 @Injectable()
@@ -27,6 +29,10 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
   }
 
   async validate(payload: JwtPayload): Promise<AuthenticatedUser> {
+    if (payload.typ && payload.typ !== 'admin') {
+      throw new UnauthorizedException('A valid access token is required.');
+    }
+
     const user = await this.prisma.user.findUnique({
       where: { id: payload.sub },
       include: { role: true },

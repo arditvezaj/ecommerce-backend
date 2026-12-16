@@ -1,5 +1,6 @@
-import { Type } from 'class-transformer';
+import { Expose, plainToInstance, Transform } from 'class-transformer';
 import {
+  ArrayMaxSize,
   IsArray,
   IsEmail,
   IsIn,
@@ -7,14 +8,26 @@ import {
   IsOptional,
   IsString,
   IsUUID,
+  MaxLength,
   MinLength,
   ValidateNested,
 } from 'class-validator';
+import { Alias } from '../../common/decorators/alias.decorator';
 import { PaginationQueryDto } from '../../common/dto/pagination-query.dto';
+
+const ACCOUNT_STATUSES = [
+  'active',
+  'suspended',
+  'deactivated',
+  'ACTIVE',
+  'SUSPENDED',
+  'DEACTIVATED',
+];
 
 export class UserQueryDto extends PaginationQueryDto {
   @IsOptional()
-  @IsString()
+  @Alias('accountStatus')
+  @IsIn(ACCOUNT_STATUSES)
   status?: string;
 
   @IsOptional()
@@ -27,11 +40,14 @@ export class CreateUserDto {
   email!: string;
 
   @IsString()
+  @MaxLength(200)
   name!: string;
 
+  /** Optional: a temporary password is generated and returned once when omitted. */
+  @IsOptional()
   @IsString()
   @MinLength(8)
-  password!: string;
+  password?: string;
 
   @IsOptional()
   @IsUUID()
@@ -40,6 +56,11 @@ export class CreateUserDto {
   @IsOptional()
   @IsString()
   roleName?: string;
+
+  @IsOptional()
+  @Alias('accountStatus')
+  @IsIn(ACCOUNT_STATUSES)
+  status?: string;
 
   @IsOptional()
   @IsString()
@@ -57,6 +78,7 @@ export class UpdateUserDto {
 
   @IsOptional()
   @IsString()
+  @MaxLength(200)
   name?: string;
 
   @IsOptional()
@@ -72,6 +94,15 @@ export class UpdateUserDto {
   roleId?: string;
 
   @IsOptional()
+  @IsString()
+  roleName?: string;
+
+  @IsOptional()
+  @Alias('accountStatus')
+  @IsIn(ACCOUNT_STATUSES)
+  status?: string;
+
+  @IsOptional()
   @IsObject()
   customPermissions?: Record<string, unknown>;
 }
@@ -79,7 +110,12 @@ export class UpdateUserDto {
 export class UpdateProfileDto {
   @IsOptional()
   @IsString()
+  @MaxLength(200)
   name?: string;
+
+  @IsOptional()
+  @IsEmail()
+  email?: string;
 
   @IsOptional()
   @IsString()
@@ -93,17 +129,16 @@ export class UpdateProfileDto {
   @IsString()
   @MinLength(8)
   password?: string;
+
+  /** Required when `password` is supplied. */
+  @IsOptional()
+  @IsString()
+  currentPassword?: string;
 }
 
 export class UpdateUserStatusDto {
-  @IsIn([
-    'active',
-    'suspended',
-    'deactivated',
-    'ACTIVE',
-    'SUSPENDED',
-    'DEACTIVATED',
-  ])
+  @Alias('accountStatus')
+  @IsIn(ACCOUNT_STATUSES)
   status!: string;
 }
 
@@ -119,8 +154,16 @@ export class PermissionOverrideDto {
 }
 
 export class UpdatePermissionOverridesDto {
+  /** Also accepted as `customPermissions` (admin dashboard field name). */
+  @Expose()
+  @Transform(({ obj }: { obj: Record<string, unknown> }) => {
+    const raw = obj.overrides ?? obj.customPermissions;
+    return Array.isArray(raw)
+      ? raw.map((item) => plainToInstance(PermissionOverrideDto, item))
+      : raw;
+  })
   @IsArray()
+  @ArrayMaxSize(500)
   @ValidateNested({ each: true })
-  @Type(() => PermissionOverrideDto)
   overrides!: PermissionOverrideDto[];
 }

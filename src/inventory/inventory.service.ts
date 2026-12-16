@@ -1,9 +1,11 @@
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   Injectable,
+  NotFoundException,
 } from '@nestjs/common';
-import { Prisma } from '@prisma/client';
+import { Prisma, type StockMovementType } from '@prisma/client';
 import { AuditLogsService } from '../audit-logs/audit-logs.service';
 import type { AuditLogInput } from '../audit-logs/audit-log.types';
 import type { AuthenticatedUser } from '../common/types';
@@ -13,9 +15,34 @@ import {
   containsInsensitive,
   toSkipTake,
 } from '../common/utils/pagination';
+import { resolveOrderBy } from '../common/utils/sort';
 import { PermissionsService } from '../permissions/permissions.service';
 import { PrismaService } from '../prisma/prisma.service';
-import { InventoryQueryDto, StockAdjustmentDto } from './dto/inventory.dto';
+import {
+  CreateWarehouseDto,
+  InventoryQueryDto,
+  StockAdjustmentDto,
+  UpdateWarehouseDto,
+} from './dto/inventory.dto';
+
+const ITEM_SORT_FIELDS = {
+  productName: (direction: 'asc' | 'desc') => ({
+    product: { name: direction },
+  }),
+  sku: (direction: 'asc' | 'desc') => ({ product: { sku: direction } }),
+  currentStock: 'quantity',
+  quantity: 'quantity',
+  incomingStock: 'incoming',
+  outgoingStock: 'reserved',
+  updatedAt: 'updatedAt',
+  createdAt: 'createdAt',
+};
+
+/** Movement types derived from the adjustment reason the dashboard sends. */
+const REASON_MOVEMENT_TYPE: Record<string, StockMovementType> = {
+  'incoming-shipment': 'RESTOCK',
+  return: 'RETURN',
+};
 
 @Injectable()
 export class InventoryService {
@@ -26,39 +53,135 @@ export class InventoryService {
   ) {}
 
   async list(query: InventoryQueryDto) {
-    const search = containsInsensitive(query.search);
-    const where: Prisma.InventoryItemWhereInput = {
-      warehouseId: query.warehouseId,
-      productId: query.productId,
-      variantId: query.variantId,
-      OR: search
-        ? [
-            { product: { name: search } },
-            { product: { sku: search } },
-            { variant: { sku: search } },
-            { warehouse: { name: search } },
-            { warehouse: { code: search } },
-          ]
-        : undefined,
-    };
+    const where = await this.itemWhere(query);
     const [data, totalItems] = await this.prisma.$transaction([
       this.prisma.inventoryItem.findMany({
         where,
-        include: { product: true, variant: true, warehouse: true },
-        orderBy: { [query.sortField || 'updatedAt']: query.sortDirection },
+        include: this.itemInclude,
+        orderBy: resolveOrderBy(query, ITEM_SORT_FIELDS, 'updatedAt'),
         ...toSkipTake(query),
       }),
       this.prisma.inventoryItem.count({ where }),
     ]);
     return collectionResponse(
-      data.map((item) => this.present(item)),
+      data.map((item) => this.presentItem(item)),
       totalItems,
       query,
     );
   }
 
+  async get(id: string) {
+    const item = await this.prisma.inventoryItem.findUnique({
+      where: { id },
+      include: this.itemInclude,
+    });
+    if (!item) throw new NotFoundException('Inventory item not found.');
+    return this.presentItem(item);
+  }
+
   warehouses() {
     return this.prisma.warehouse.findMany({ orderBy: { name: 'asc' } });
+  }
+
+  async warehouse(id: string) {
+    const warehouse = await this.prisma.warehouse.findUnique({
+      where: { id },
+      include: { _count: { select: { inventoryItems: true } } },
+    });
+    if (!warehouse) throw new NotFoundException('Warehouse not found.');
+    return warehouse;
+  }
+
+  async createWarehouse(dto: CreateWarehouseDto, audit: AuditLogInput) {
+    const warehouse = await this.prisma.warehouse.create({
+      data: {
+        name: dto.name.trim(),
+        code: dto.code.trim().toUpperCase(),
+        address: (dto.address ?? {}) as Prisma.InputJsonValue,
+        active: dto.active ?? true,
+      },
+    });
+    await this.audit.write({
+      ...audit,
+      action: 'create',
+      module: 'inventory',
+      targetId: warehouse.id,
+      targetLabel: warehouse.code,
+      metadata: { entity: 'warehouse' },
+    });
+    return warehouse;
+  }
+
+  async updateWarehouse(
+    id: string,
+    dto: UpdateWarehouseDto,
+    audit: AuditLogInput,
+  ) {
+    await this.warehouse(id);
+    const warehouse = await this.prisma.warehouse.update({
+      where: { id },
+      data: {
+        name: dto.name?.trim(),
+        code: dto.code?.trim().toUpperCase(),
+        address: dto.address as Prisma.InputJsonValue | undefined,
+        active: dto.active,
+      },
+    });
+    await this.audit.write({
+      ...audit,
+      action: 'update',
+      module: 'inventory',
+      targetId: warehouse.id,
+      targetLabel: warehouse.code,
+      metadata: { entity: 'warehouse' },
+    });
+    return warehouse;
+  }
+
+  async deleteWarehouse(id: string, audit: AuditLogInput) {
+    const warehouse = await this.warehouse(id);
+    const settings = await this.prisma.appSettings.findUnique({
+      where: { singleton: true },
+      select: { defaultWarehouseId: true },
+    });
+    if (settings?.defaultWarehouseId === id) {
+      throw new ConflictException(
+        'This is the default warehouse. Choose another default in settings first.',
+      );
+    }
+    const [stocked, history] = await Promise.all([
+      this.prisma.inventoryItem.count({
+        where: { warehouseId: id, quantity: { not: 0 } },
+      }),
+      this.prisma.stockMovement.count({ where: { warehouseId: id } }),
+    ]);
+    if (stocked > 0) {
+      throw new ConflictException(
+        'Warehouse still holds stock. Move or adjust it to zero first.',
+      );
+    }
+    if (history > 0) {
+      throw new ConflictException(
+        'Warehouse has stock movement history. Deactivate it instead of deleting.',
+      );
+    }
+
+    await this.prisma.$transaction(async (tx) => {
+      await tx.inventoryItem.deleteMany({ where: { warehouseId: id } });
+      await tx.warehouse.delete({ where: { id } });
+      await this.audit.write(
+        {
+          ...audit,
+          action: 'delete',
+          module: 'inventory',
+          targetId: id,
+          targetLabel: warehouse.code,
+          metadata: { entity: 'warehouse' },
+        },
+        tx,
+      );
+    });
+    return { success: true, count: 1, affectedIds: [id], skippedIds: [] };
   }
 
   async movements(query: InventoryQueryDto) {
@@ -76,7 +199,11 @@ export class InventoryService {
       }),
       this.prisma.stockMovement.count({ where }),
     ]);
-    return collectionResponse(data, totalItems, query);
+    return collectionResponse(
+      data.map((movement) => this.presentMovement(movement)),
+      totalItems,
+      query,
+    );
   }
 
   async adjust(
@@ -98,6 +225,8 @@ export class InventoryService {
       );
     }
 
+    const type = REASON_MOVEMENT_TYPE[dto.reason ?? ''] ?? 'ADJUSTMENT';
+
     const result = await this.prisma.$transaction(async (tx) => {
       const productId = await this.resolveProductId(
         tx,
@@ -107,8 +236,8 @@ export class InventoryService {
       const existing = await tx.inventoryItem.findFirst({
         where: {
           warehouseId: dto.warehouseId,
-          productId: dto.variantId ? undefined : productId,
-          variantId: dto.variantId,
+          productId: dto.variantId ? null : productId,
+          variantId: dto.variantId ?? null,
         },
       });
 
@@ -125,6 +254,7 @@ export class InventoryService {
         ? await tx.inventoryItem.update({
             where: { id: existing.id },
             data: { quantity: quantityAfter },
+            include: this.itemInclude,
           })
         : await tx.inventoryItem.create({
             data: {
@@ -133,6 +263,7 @@ export class InventoryService {
               warehouseId: dto.warehouseId,
               quantity: quantityAfter,
             },
+            include: this.itemInclude,
           });
 
       const movement = await tx.stockMovement.create({
@@ -141,11 +272,12 @@ export class InventoryService {
           productId,
           variantId: dto.variantId,
           warehouseId: dto.warehouseId,
-          type: 'ADJUSTMENT',
+          type,
           quantity: dto.quantityDelta,
           quantityBefore,
           quantityAfter,
           reason: dto.reason,
+          note: dto.note,
           actorId: user.id,
         },
       });
@@ -163,6 +295,7 @@ export class InventoryService {
             variantId: dto.variantId,
             warehouseId: dto.warehouseId,
             quantityDelta: dto.quantityDelta,
+            reason: dto.reason,
           },
         },
         tx,
@@ -171,36 +304,126 @@ export class InventoryService {
       return { item, movement };
     });
 
-    return result;
+    // Movement fields at the top level (dashboard's StockMovement); `item`
+    // and `movement` kept for existing clients.
+    return {
+      ...this.presentMovement(result.movement),
+      item: this.presentItem(result.item),
+      movement: result.movement,
+    };
   }
 
   async export(query: InventoryQueryDto, audit: AuditLogInput) {
     const rows = await this.prisma.inventoryItem.findMany({
-      where: {
-        warehouseId: query.warehouseId,
-        productId: query.productId,
-        variantId: query.variantId,
-      },
-      include: { product: true, variant: true, warehouse: true },
+      where: await this.itemWhere(query),
+      include: this.itemInclude,
       take: 5000,
-      orderBy: { updatedAt: 'desc' },
+      orderBy: resolveOrderBy(query, ITEM_SORT_FIELDS, 'updatedAt'),
     });
     await this.audit.write({ ...audit, action: 'export', module: 'inventory' });
 
     return csvExport(
       `inventory-${new Date().toISOString().slice(0, 10)}.csv`,
       toCsv(
-        rows.map((row) => this.present(row)),
+        rows.map((row) => this.presentItem(row)),
         [
           { key: 'id', header: 'ID' },
           { key: 'productName', header: 'Product' },
-          { key: 'variantSku', header: 'Variant SKU' },
+          { key: 'sku', header: 'SKU' },
+          { key: 'variantName', header: 'Variant' },
           { key: 'warehouseCode', header: 'Warehouse' },
-          { key: 'quantity', header: 'Quantity' },
-          { key: 'reserved', header: 'Reserved' },
+          { key: 'currentStock', header: 'Quantity' },
+          { key: 'incomingStock', header: 'Incoming' },
+          { key: 'outgoingStock', header: 'Reserved' },
+          { key: 'lowStockThreshold', header: 'Low Stock Threshold' },
+          { key: 'updatedAt', header: 'Updated At' },
         ],
       ),
     );
+  }
+
+  presentItem(item: any) {
+    const product = item.product ?? item.variant?.product;
+    return {
+      ...item,
+      productId: item.productId ?? item.variant?.productId ?? null,
+      productName: product?.name ?? '',
+      productSku: product?.sku,
+      sku: item.variant?.sku ?? product?.sku ?? '',
+      variantSku: item.variant?.sku,
+      variantName: item.variant?.name,
+      warehouseName: item.warehouse?.name ?? '',
+      warehouseCode: item.warehouse?.code,
+      currentStock: item.quantity,
+      incomingStock: item.incoming ?? 0,
+      outgoingStock: item.reserved ?? 0,
+      lowStockThreshold: product?.lowStockThreshold ?? 0,
+    };
+  }
+
+  presentMovement(movement: any) {
+    const type =
+      movement.type === 'SALE'
+        ? 'outgoing'
+        : movement.type === 'RESTOCK' || movement.type === 'RETURN'
+          ? 'incoming'
+          : 'adjustment';
+    return {
+      id: movement.id,
+      inventoryItemId: movement.inventoryItemId,
+      productId: movement.productId,
+      variantId: movement.variantId ?? undefined,
+      warehouseId: movement.warehouseId,
+      warehouseName: movement.warehouse?.name,
+      type,
+      movementType: String(movement.type).toLowerCase(),
+      quantity: movement.quantity,
+      quantityBefore: movement.quantityBefore,
+      quantityAfter: movement.quantityAfter,
+      reason: movement.reason ?? '',
+      note: movement.note ?? undefined,
+      actorUserId: movement.actorId ?? '',
+      happenedAt: movement.createdAt,
+      createdAt: movement.createdAt,
+    };
+  }
+
+  private async itemWhere(
+    query: InventoryQueryDto,
+  ): Promise<Prisma.InventoryItemWhereInput> {
+    const search = containsInsensitive(query.search);
+    return {
+      warehouseId: query.warehouseId,
+      productId: query.productId,
+      variantId: query.variantId,
+      id: query.lowStockOnly ? { in: await this.lowStockItemIds() } : undefined,
+      OR: search
+        ? [
+            { product: { name: search } },
+            { product: { sku: search } },
+            { variant: { sku: search } },
+            { variant: { name: search } },
+            { variant: { product: { name: search } } },
+            { warehouse: { name: search } },
+            { warehouse: { code: search } },
+          ]
+        : undefined,
+    };
+  }
+
+  /**
+   * Inventory items at or below their product's low-stock threshold. Prisma
+   * cannot compare columns across relations, so this is a single SQL query.
+   */
+  private async lowStockItemIds() {
+    const rows = await this.prisma.$queryRaw<Array<{ id: string }>>`
+      SELECT i."id"
+      FROM "InventoryItem" i
+      LEFT JOIN "ProductVariant" v ON v."id" = i."variantId"
+      JOIN "Product" p ON p."id" = COALESCE(i."productId", v."productId")
+      WHERE i."quantity" <= p."lowStockThreshold"
+    `;
+    return rows.map((row) => row.id);
   }
 
   private async resolveProductId(
@@ -260,13 +483,9 @@ export class InventoryService {
     });
   }
 
-  private present(item: any) {
-    return {
-      ...item,
-      productName: item.product?.name,
-      productSku: item.product?.sku,
-      variantSku: item.variant?.sku,
-      warehouseCode: item.warehouse?.code,
-    };
-  }
+  private readonly itemInclude = {
+    product: true,
+    variant: { include: { product: true } },
+    warehouse: true,
+  } satisfies Prisma.InventoryItemInclude;
 }

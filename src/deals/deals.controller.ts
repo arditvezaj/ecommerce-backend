@@ -39,6 +39,12 @@ export class DealsController {
     return this.deals.list(query);
   }
 
+  @Get(':id')
+  @RequirePermissions('coupons', 'view')
+  get(@Param('id', ParseUUIDPipe) id: string) {
+    return this.deals.get(id);
+  }
+
   @Post()
   @RequirePermissions('coupons', 'create')
   create(

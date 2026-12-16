@@ -45,6 +45,12 @@ export class ProductsController {
     return this.products.all();
   }
 
+  @Get(':id')
+  @RequirePermissions('products', 'view')
+  get(@Param('id', ParseUUIDPipe) id: string) {
+    return this.products.get(id);
+  }
+
   @Post()
   @RequirePermissions('products', 'create')
   create(

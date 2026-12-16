@@ -35,6 +35,11 @@ export class ShippingMethodsController {
   ) {
     return this.methods.list(query);
   }
+  @Get(':id')
+  @RequirePermissions('shipping', 'view')
+  get(@Param('id', ParseUUIDPipe) id: string) {
+    return this.methods.get(id);
+  }
   @Post() @RequirePermissions('shipping', 'create') create(
     @Body() dto: CreateShippingMethodDto,
     @CurrentUser() user: AuthenticatedUser,

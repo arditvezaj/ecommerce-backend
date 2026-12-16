@@ -1,18 +1,30 @@
-import { Injectable } from '@nestjs/common';
-import { Prisma } from '@prisma/client';
+import { Injectable, NotFoundException } from '@nestjs/common';
+import { PaymentMethod, Prisma } from '@prisma/client';
 import { AuditLogsService } from '../audit-logs/audit-logs.service';
 import type { AuditLogInput } from '../audit-logs/audit-log.types';
+import { bulkResult } from '../common/utils/bulk';
 import {
   collectionResponse,
   containsInsensitive,
   toSkipTake,
 } from '../common/utils/pagination';
+import { resolveOrderBy } from '../common/utils/sort';
 import { PrismaService } from '../prisma/prisma.service';
+import { generateUniqueCode, normalizeCode } from '../taxes/code.util';
 import {
   CreatePaymentMethodDto,
   PaymentMethodQueryDto,
   UpdatePaymentMethodDto,
 } from './dto/payment-method.dto';
+
+const SORT_FIELDS = {
+  name: 'name',
+  code: 'code',
+  provider: 'provider',
+  active: 'active',
+  createdAt: 'createdAt',
+  updatedAt: 'updatedAt',
+};
 
 @Injectable()
 export class PaymentMethodsService {
@@ -20,6 +32,7 @@ export class PaymentMethodsService {
     private readonly prisma: PrismaService,
     private readonly audit: AuditLogsService,
   ) {}
+
   async list(query: PaymentMethodQueryDto) {
     const search = containsInsensitive(query.search);
     const where: Prisma.PaymentMethodWhereInput = {
@@ -36,19 +49,46 @@ export class PaymentMethodsService {
     const [data, totalItems] = await this.prisma.$transaction([
       this.prisma.paymentMethod.findMany({
         where,
-        orderBy: { [query.sortField || 'createdAt']: query.sortDirection },
+        orderBy: resolveOrderBy(query, SORT_FIELDS),
         ...toSkipTake(query),
       }),
       this.prisma.paymentMethod.count({ where }),
     ]);
-    return collectionResponse(data, totalItems, query);
+    return collectionResponse(
+      data.map((row) => presentPayment(row)),
+      totalItems,
+      query,
+    );
   }
+
+  async get(id: string) {
+    const method = await this.prisma.paymentMethod.findUnique({
+      where: { id },
+    });
+    if (!method) throw new NotFoundException('Payment method not found.');
+    return presentPayment(method, true);
+  }
+
   async create(dto: CreatePaymentMethodDto, audit: AuditLogInput) {
+    const code = dto.code?.trim()
+      ? normalizeCode(dto.code)
+      : await generateUniqueCode(
+          [dto.name],
+          async (candidate) =>
+            Boolean(
+              await this.prisma.paymentMethod.findUnique({
+                where: { code: candidate },
+              }),
+            ),
+          'PAYMENT',
+        );
     const method = await this.prisma.paymentMethod.create({
       data: {
-        ...dto,
-        code: dto.code.trim().toUpperCase(),
         name: dto.name.trim(),
+        code,
+        provider: dto.provider,
+        active: dto.active,
+        description: dto.description,
         config: (dto.config ?? {}) as Prisma.InputJsonValue,
       },
     });
@@ -59,16 +99,19 @@ export class PaymentMethodsService {
       targetId: method.id,
       targetLabel: method.code,
     });
-    return method;
+    return presentPayment(method, true);
   }
+
   async update(id: string, dto: UpdatePaymentMethodDto, audit: AuditLogInput) {
     const method = await this.prisma.paymentMethod.update({
       where: { id },
       data: {
-        ...dto,
-        config: dto.config as Prisma.InputJsonValue | undefined,
-        code: dto.code?.trim().toUpperCase(),
         name: dto.name?.trim(),
+        code: dto.code?.trim() ? normalizeCode(dto.code) : undefined,
+        provider: dto.provider,
+        active: dto.active,
+        description: dto.description,
+        config: dto.config as Prisma.InputJsonValue | undefined,
       },
     });
     await this.audit.write({
@@ -78,8 +121,9 @@ export class PaymentMethodsService {
       targetId: method.id,
       targetLabel: method.code,
     });
-    return method;
+    return presentPayment(method, true);
   }
+
   async delete(id: string, audit: AuditLogInput) {
     const method = await this.prisma.paymentMethod.delete({ where: { id } });
     await this.audit.write({
@@ -89,6 +133,16 @@ export class PaymentMethodsService {
       targetId: id,
       targetLabel: method.code,
     });
-    return { success: true };
+    return bulkResult([id], [id]);
   }
 }
+
+/** `config` may hold provider credentials, so it is only included on request. */
+export const presentPayment = (method: PaymentMethod, withConfig = false) => {
+  const { config, ...rest } = method;
+  return {
+    ...rest,
+    provider: method.provider ?? '',
+    ...(withConfig ? { config } : {}),
+  };
+};

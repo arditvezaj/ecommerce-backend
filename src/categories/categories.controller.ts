@@ -37,6 +37,12 @@ export class CategoriesController {
     return this.categories.list(query);
   }
 
+  @Get(':id')
+  @RequirePermissions('categories', 'view')
+  get(@Param('id', ParseUUIDPipe) id: string) {
+    return this.categories.get(id);
+  }
+
   @Post()
   @RequirePermissions('categories', 'create')
   create(

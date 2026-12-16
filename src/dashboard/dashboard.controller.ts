@@ -1,9 +1,13 @@
 import { Controller, Get, Query, UseGuards } from '@nestjs/common';
-import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
+import { ApiBearerAuth, ApiQuery, ApiTags } from '@nestjs/swagger';
+import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { RequirePermissions } from '../common/decorators/permissions.decorator';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { PermissionsGuard } from '../common/guards/permissions.guard';
-import { DashboardService } from './dashboard.service';
+import type { AuthenticatedUser } from '../common/types';
+import { DashboardService, type DashboardRange } from './dashboard.service';
+
+const RANGES: DashboardRange[] = ['7d', '30d', '90d'];
 
 @ApiTags('dashboard')
 @ApiBearerAuth()
@@ -14,9 +18,16 @@ export class DashboardController {
 
   @Get('metrics')
   @RequirePermissions('dashboard', 'view')
-  metrics(@Query('range') range?: '7d' | '30d' | '90d') {
+  @ApiQuery({ name: 'range', required: false, enum: RANGES })
+  metrics(
+    @CurrentUser() user: AuthenticatedUser,
+    @Query('range') range?: string,
+  ) {
     return this.dashboard.metrics(
-      ['7d', '30d', '90d'].includes(range ?? '') ? range : '30d',
+      RANGES.includes(range as DashboardRange)
+        ? (range as DashboardRange)
+        : '30d',
+      user,
     );
   }
 }

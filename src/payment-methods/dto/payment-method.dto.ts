@@ -1,6 +1,12 @@
 import { PartialType } from '@nestjs/swagger';
 import { ToBoolean } from '../../common/decorators/to-boolean.decorator';
-import { IsBoolean, IsObject, IsOptional, IsString } from 'class-validator';
+import {
+  IsBoolean,
+  IsObject,
+  IsOptional,
+  IsString,
+  MaxLength,
+} from 'class-validator';
 import { PaginationQueryDto } from '../../common/dto/pagination-query.dto';
 
 export class PaymentMethodQueryDto extends PaginationQueryDto {
@@ -12,10 +18,14 @@ export class PaymentMethodQueryDto extends PaginationQueryDto {
 
 export class CreatePaymentMethodDto {
   @IsString()
+  @MaxLength(200)
   name!: string;
 
+  /** Optional: generated from name/provider when omitted. */
+  @IsOptional()
   @IsString()
-  code!: string;
+  @MaxLength(60)
+  code?: string;
 
   @IsOptional()
   @IsString()
@@ -29,6 +39,7 @@ export class CreatePaymentMethodDto {
   @IsString()
   description?: string;
 
+  /** Provider configuration; only returned by GET /payment-methods/:id. */
   @IsOptional()
   @IsObject()
   config?: Record<string, unknown>;

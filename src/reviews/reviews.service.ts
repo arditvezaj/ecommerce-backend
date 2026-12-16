@@ -1,14 +1,28 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { AuditLogsService } from '../audit-logs/audit-logs.service';
 import type { AuditLogInput } from '../audit-logs/audit-log.types';
+import { bulkResult } from '../common/utils/bulk';
 import { csvExport, toCsv } from '../common/utils/csv';
 import {
   collectionResponse,
   containsInsensitive,
   toSkipTake,
 } from '../common/utils/pagination';
+import { resolveOrderBy } from '../common/utils/sort';
 import { PrismaService } from '../prisma/prisma.service';
+
+const SORT_FIELDS = {
+  productName: (direction: 'asc' | 'desc') => ({
+    product: { name: direction },
+  }),
+  authorName: 'customerName',
+  customerName: 'customerName',
+  rating: 'rating',
+  status: 'status',
+  updatedAt: 'updatedAt',
+  createdAt: 'createdAt',
+};
 import {
   BulkReviewStatusDto,
   CreateReviewDto,
@@ -30,7 +44,7 @@ export class ReviewsService {
       this.prisma.review.findMany({
         where,
         include: { product: true },
-        orderBy: { [query.sortField || 'createdAt']: query.sortDirection },
+        orderBy: resolveOrderBy(query, SORT_FIELDS),
         ...toSkipTake(query),
       }),
       this.prisma.review.count({ where }),
@@ -40,6 +54,15 @@ export class ReviewsService {
       totalItems,
       query,
     );
+  }
+
+  async get(id: string) {
+    const review = await this.prisma.review.findUnique({
+      where: { id },
+      include: { product: true },
+    });
+    if (!review) throw new NotFoundException('Review not found.');
+    return this.present(review);
   }
 
   async create(dto: CreateReviewDto, audit: AuditLogInput) {
@@ -82,7 +105,7 @@ export class ReviewsService {
       targetId: id,
       targetLabel: review.title ?? review.customerName,
     });
-    return { success: true };
+    return bulkResult([id], [id]);
   }
 
   async status(
@@ -118,34 +141,46 @@ export class ReviewsService {
     audit: AuditLogInput,
   ) {
     const status = dto.status.toUpperCase();
-    const result = await this.prisma.review.updateMany({
-      where: { id: { in: dto.ids } },
-      data: {
-        status: status as any,
-        moderatedById: actorId,
-        moderatedAt: new Date(),
-      },
-    });
-    await this.audit.write({
-      ...audit,
-      action: status === 'APPROVED' ? 'approve' : 'update',
-      module: 'reviews',
-      metadata: { ids: dto.ids, status, count: result.count },
-    });
-    return { success: true, count: result.count };
+    const existing = await this.existingIds(dto.ids);
+    if (existing.length) {
+      await this.prisma.review.updateMany({
+        where: { id: { in: existing } },
+        data: {
+          status: status as any,
+          moderatedById: actorId,
+          moderatedAt: new Date(),
+        },
+      });
+      await this.audit.write({
+        ...audit,
+        action: status === 'APPROVED' ? 'approve' : 'update',
+        module: 'reviews',
+        metadata: { ids: existing, status, count: existing.length },
+      });
+    }
+    return bulkResult(dto.ids, existing);
   }
 
   async bulkDelete(ids: string[], audit: AuditLogInput) {
-    const result = await this.prisma.review.deleteMany({
+    const existing = await this.existingIds(ids);
+    if (existing.length) {
+      await this.prisma.review.deleteMany({ where: { id: { in: existing } } });
+      await this.audit.write({
+        ...audit,
+        action: 'delete',
+        module: 'reviews',
+        metadata: { ids: existing, count: existing.length },
+      });
+    }
+    return bulkResult(ids, existing);
+  }
+
+  private async existingIds(ids: string[]) {
+    const rows = await this.prisma.review.findMany({
       where: { id: { in: ids } },
+      select: { id: true },
     });
-    await this.audit.write({
-      ...audit,
-      action: 'delete',
-      module: 'reviews',
-      metadata: { ids, count: result.count },
-    });
-    return { success: true, count: result.count };
+    return rows.map((row) => row.id);
   }
 
   async export(query: ReviewQueryDto, audit: AuditLogInput) {
@@ -153,7 +188,7 @@ export class ReviewsService {
       where: this.where(query),
       include: { product: true },
       take: 5000,
-      orderBy: { createdAt: 'desc' },
+      orderBy: resolveOrderBy(query, SORT_FIELDS),
     });
     await this.audit.write({ ...audit, action: 'export', module: 'reviews' });
     return csvExport(
@@ -166,6 +201,8 @@ export class ReviewsService {
           { key: 'rating', header: 'Rating' },
           { key: 'status', header: 'Status' },
           { key: 'title', header: 'Title' },
+          { key: 'comment', header: 'Comment' },
+          { key: 'createdAt', header: 'Created At' },
         ],
       ),
     );
@@ -189,7 +226,11 @@ export class ReviewsService {
     const search = containsInsensitive(query.search);
     return {
       productId: query.productId,
-      status: query.status?.toUpperCase() as any,
+      rating: query.rating,
+      status:
+        query.status && query.status !== 'all'
+          ? (query.status.toUpperCase() as any)
+          : undefined,
       OR: search
         ? [
             { customerName: search },
@@ -202,11 +243,14 @@ export class ReviewsService {
     };
   }
 
-  private present(review: any) {
+  present(review: any) {
     return {
       ...review,
       status: String(review.status).toLowerCase(),
-      productName: review.product?.name,
+      productName: review.product?.name ?? '',
+      authorName: review.customerName,
+      comment: review.content,
+      title: review.title ?? '',
     };
   }
 }

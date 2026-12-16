@@ -31,6 +31,11 @@ export class TaxesController {
   ) {
     return this.taxes.list(query);
   }
+  @Get(':id')
+  @RequirePermissions('taxes', 'view')
+  get(@Param('id', ParseUUIDPipe) id: string) {
+    return this.taxes.get(id);
+  }
   @Post() @RequirePermissions('taxes', 'create') create(
     @Body() dto: CreateTaxDto,
     @CurrentUser() user: AuthenticatedUser,

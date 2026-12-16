@@ -24,3 +24,25 @@ describe('AuditLogsService', () => {
     });
   });
 });
+
+describe('AuditLogsService presentation', () => {
+  it('resolves actor names and target labels for the dashboard', async () => {
+    const findMany = jest
+      .fn()
+      .mockResolvedValue([
+        { id: 'user-1', name: 'Admin User', email: 'admin@example.test' },
+      ]);
+    const service = new AuditLogsService({ user: { findMany } } as any);
+
+    await expect(
+      service.presentMany([
+        { id: 'a', actorId: 'user-1', targetLabel: 'Hoodie' } as any,
+        { id: 'b', actorId: null, targetId: 'x-1' } as any,
+      ]),
+    ).resolves.toEqual([
+      expect.objectContaining({ actor: 'Admin User', target: 'Hoodie' }),
+      expect.objectContaining({ actor: 'System', target: 'x-1' }),
+    ]);
+    expect(findMany).toHaveBeenCalledTimes(1);
+  });
+});

@@ -1,14 +1,29 @@
-import { Injectable } from '@nestjs/common';
-import { Prisma } from '@prisma/client';
+import { Injectable, NotFoundException } from '@nestjs/common';
+import { Prisma, TaxRule } from '@prisma/client';
 import { AuditLogsService } from '../audit-logs/audit-logs.service';
 import type { AuditLogInput } from '../audit-logs/audit-log.types';
+import { bulkResult } from '../common/utils/bulk';
+import { toNumber } from '../common/utils/number';
 import {
   collectionResponse,
   containsInsensitive,
   toSkipTake,
 } from '../common/utils/pagination';
+import { resolveOrderBy } from '../common/utils/sort';
 import { PrismaService } from '../prisma/prisma.service';
+import { generateUniqueCode, normalizeCode } from './code.util';
 import { CreateTaxDto, TaxQueryDto, UpdateTaxDto } from './dto/tax.dto';
+
+const SORT_FIELDS = {
+  name: 'name',
+  code: 'code',
+  rate: 'rate',
+  region: 'region',
+  country: 'country',
+  active: 'active',
+  createdAt: 'createdAt',
+  updatedAt: 'updatedAt',
+};
 
 @Injectable()
 export class TaxesService {
@@ -33,24 +48,41 @@ export class TaxesService {
     const [data, totalItems] = await this.prisma.$transaction([
       this.prisma.taxRule.findMany({
         where,
-        orderBy: { [query.sortField || 'createdAt']: query.sortDirection },
+        orderBy: resolveOrderBy(query, SORT_FIELDS),
         ...toSkipTake(query),
       }),
       this.prisma.taxRule.count({ where }),
     ]);
-    return collectionResponse(
-      data.map((row) => ({ ...row, rate: Number(row.rate) })),
-      totalItems,
-      query,
-    );
+    return collectionResponse(data.map(presentTax), totalItems, query);
+  }
+
+  async get(id: string) {
+    const tax = await this.prisma.taxRule.findUnique({ where: { id } });
+    if (!tax) throw new NotFoundException('Tax rule not found.');
+    return presentTax(tax);
   }
 
   async create(dto: CreateTaxDto, audit: AuditLogInput) {
+    const code = dto.code?.trim()
+      ? normalizeCode(dto.code)
+      : await generateUniqueCode(
+          [dto.name, dto.region],
+          async (candidate) =>
+            Boolean(
+              await this.prisma.taxRule.findUnique({
+                where: { code: candidate },
+              }),
+            ),
+          'TAX',
+        );
     const tax = await this.prisma.taxRule.create({
       data: {
-        ...dto,
-        code: dto.code.trim().toUpperCase(),
         name: dto.name.trim(),
+        code,
+        rate: dto.rate,
+        country: dto.country,
+        region: dto.region,
+        active: dto.active,
       },
     });
     await this.audit.write({
@@ -60,16 +92,19 @@ export class TaxesService {
       targetId: tax.id,
       targetLabel: tax.code,
     });
-    return { ...tax, rate: Number(tax.rate) };
+    return presentTax(tax);
   }
 
   async update(id: string, dto: UpdateTaxDto, audit: AuditLogInput) {
     const tax = await this.prisma.taxRule.update({
       where: { id },
       data: {
-        ...dto,
-        code: dto.code?.trim().toUpperCase(),
         name: dto.name?.trim(),
+        code: dto.code?.trim() ? normalizeCode(dto.code) : undefined,
+        rate: dto.rate,
+        country: dto.country,
+        region: dto.region,
+        active: dto.active,
       },
     });
     await this.audit.write({
@@ -79,7 +114,7 @@ export class TaxesService {
       targetId: tax.id,
       targetLabel: tax.code,
     });
-    return { ...tax, rate: Number(tax.rate) };
+    return presentTax(tax);
   }
 
   async delete(id: string, audit: AuditLogInput) {
@@ -91,6 +126,12 @@ export class TaxesService {
       targetId: id,
       targetLabel: tax.code,
     });
-    return { success: true };
+    return bulkResult([id], [id]);
   }
 }
+
+export const presentTax = (tax: TaxRule) => ({
+  ...tax,
+  rate: toNumber(tax.rate),
+  region: tax.region ?? '',
+});

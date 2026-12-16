@@ -39,6 +39,12 @@ export class UsersController {
     return this.users.list(query);
   }
 
+  @Get(':id')
+  @RequirePermissions('users', 'view')
+  get(@Param('id', ParseUUIDPipe) id: string) {
+    return this.users.get(id);
+  }
+
   @Post()
   @RequirePermissions('users', 'create')
   create(
@@ -105,6 +111,12 @@ export class UsersController {
 @Controller('profile')
 export class ProfileController {
   constructor(private readonly users: UsersService) {}
+
+  @Get()
+  @RequirePermissions('profile', 'view')
+  getProfile(@CurrentUser() user: AuthenticatedUser) {
+    return this.users.getProfile(user.id);
+  }
 
   @Patch()
   @RequirePermissions('profile', 'update')

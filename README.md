@@ -1,6 +1,11 @@
 # Ecommerce Admin Backend
 
-Production-oriented NestJS REST API for a Next.js ecommerce admin dashboard.
+Production-oriented NestJS REST API for a Next.js ecommerce admin dashboard and a
+React Native (Expo) customer shopping app.
+
+- Admin API: `/auth`, `/products`, `/orders`, `/customers`, ... (staff users, permission-guarded)
+- Store API: `/store/*` (customer accounts, catalog, cart, checkout, orders, wishlist,
+  addresses, reviews, notifications, Expo push). See [docs/mobile-integration.md](docs/mobile-integration.md).
 
 ## Stack
 
@@ -48,6 +53,8 @@ Seeded accounts all use `password123`:
 - `admin@example.test`
 - `manager@example.test`
 - `worker@example.test`
+
+Mobile (store) test customer: `customer@example.test` / `password123`.
 
 ## Frontend Integration
 
