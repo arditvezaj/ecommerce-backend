@@ -26,7 +26,12 @@ export async function applyStockDelta(
 ) {
   const product = await tx.product.findUnique({
     where: { id: input.productId },
-    select: { id: true, name: true, trackInventory: true },
+    select: {
+      id: true,
+      name: true,
+      trackInventory: true,
+      availability: true,
+    },
   });
   if (!product) throw new BadRequestException('Product no longer exists.');
   if (!product.trackInventory) return null;
@@ -71,10 +76,13 @@ export async function applyStockDelta(
     where: { id: product.id },
     select: { stock: true },
   });
-  await tx.product.update({
-    where: { id: product.id },
-    data: { availability: nextStock <= 0 ? 'OUT_OF_STOCK' : 'AVAILABLE' },
-  });
+  // UNAVAILABLE is set by an admin; a stock change must not undo it.
+  if (product.availability !== 'UNAVAILABLE') {
+    await tx.product.update({
+      where: { id: product.id },
+      data: { availability: nextStock <= 0 ? 'OUT_OF_STOCK' : 'AVAILABLE' },
+    });
+  }
 
   const warehouseId = await resolveDefaultWarehouseId(tx);
   if (!warehouseId) return null;

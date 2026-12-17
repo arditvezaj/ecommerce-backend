@@ -9,7 +9,9 @@ import { setupSwagger } from './swagger';
 async function bootstrap() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule);
 
-  app.use(helmet());
+  // Uploaded images are shown by the dashboard, which is another origin;
+  // helmet's default (same-origin) makes browsers block them there.
+  app.use(helmet({ crossOriginResourcePolicy: { policy: 'cross-origin' } }));
   app.enableCors({
     origin: (process.env.CORS_ORIGIN ?? 'http://localhost:3000')
       .split(',')

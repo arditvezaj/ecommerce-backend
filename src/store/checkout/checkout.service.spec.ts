@@ -106,6 +106,16 @@ describe('CheckoutService', () => {
     jest.mocked(applyStockDelta).mockReset().mockResolvedValue(null),
   );
 
+  it('still returns the order when the audit log or notification fails', async () => {
+    const { service, audit, notifier, emails } = setup();
+    audit.write.mockRejectedValue(new Error('audit down'));
+    notifier.notify.mockRejectedValue(new Error('inbox down'));
+    await expect(service.checkout(customer, dto)).resolves.toMatchObject({
+      id: 'order-1',
+    });
+    expect(emails.kick).toHaveBeenCalled();
+  });
+
   it('places an order, reserves stock, clears the cart and notifies', async () => {
     const { service, tx, pricing, notifier, audit } = setup();
     const order = await service.checkout(customer, dto);

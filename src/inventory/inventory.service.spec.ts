@@ -70,7 +70,7 @@ describe('InventoryService', () => {
       },
       stockMovement: { create: jest.fn().mockResolvedValue(movement) },
       productVariant: { count: jest.fn().mockResolvedValue(0) },
-      product: { update: jest.fn() },
+      product: { update: jest.fn(), updateMany: jest.fn() },
     };
     const service = new InventoryService(
       { $transaction: jest.fn((callback: any) => callback(tx)) } as any,

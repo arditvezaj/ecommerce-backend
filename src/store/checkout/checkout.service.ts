@@ -2,6 +2,7 @@ import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { randomBytes } from 'crypto';
 import { AuditLogsService } from '../../audit-logs/audit-logs.service';
+import { bestEffort } from '../../common/utils/best-effort';
 import { applyStockDelta } from '../../inventory/stock-ledger';
 import { PrismaService } from '../../prisma/prisma.service';
 import { CustomerNotifierService } from '../../push/customer-notifier.service';
@@ -74,21 +75,27 @@ export class CheckoutService {
       }
     }
 
-    await this.audit.write({
-      action: 'create',
-      module: 'orders',
-      targetId: order.id,
-      targetLabel: order.number,
-      metadata: { source: 'store', customerId: customer.id },
-      requestId: context.requestId,
-      ip: context.ip,
-    });
-    await this.notifier.notify(customer.id, {
-      title: 'Order received',
-      body: `We have received your order ${order.number}.`,
-      module: 'orders',
-      targetId: order.id,
-    });
+    // The order is committed: nothing below may turn it into an error.
+    const placed = order;
+    await bestEffort(this.logger, `Audit of order ${placed.number}`, () =>
+      this.audit.write({
+        action: 'create',
+        module: 'orders',
+        targetId: placed.id,
+        targetLabel: placed.number,
+        metadata: { source: 'store', customerId: customer.id },
+        requestId: context.requestId,
+        ip: context.ip,
+      }),
+    );
+    await bestEffort(this.logger, `Notification for ${placed.number}`, () =>
+      this.notifier.notify(customer.id, {
+        title: 'Order received',
+        body: `We have received your order ${placed.number}.`,
+        module: 'orders',
+        targetId: placed.id,
+      }),
+    );
 
     // Issued right after commit, outside the checkout transaction, so the
     // counter lock never makes checkouts conflict. A failure here does not

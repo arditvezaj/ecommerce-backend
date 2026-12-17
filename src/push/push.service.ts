@@ -32,14 +32,16 @@ export class PushService {
 
   async sendToCustomer(customerId: string, message: PushMessage) {
     if (this.config.get<string>('EXPO_PUSH_ENABLED') !== 'true') return;
-    const tokens = await this.prisma.devicePushToken.findMany({
-      where: { customerId },
-      select: { token: true },
-    });
-    if (!tokens.length) return;
-
     const accessToken = this.config.get<string>('EXPO_ACCESS_TOKEN');
     try {
+      // Inside the try: callers don't await this, so a database error here
+      // would be an unhandled rejection and stop the process.
+      const tokens = await this.prisma.devicePushToken.findMany({
+        where: { customerId },
+        select: { token: true },
+      });
+      if (!tokens.length) return;
+
       const response = await fetch(EXPO_PUSH_URL, {
         method: 'POST',
         headers: {

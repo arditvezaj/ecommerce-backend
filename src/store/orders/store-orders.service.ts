@@ -1,13 +1,16 @@
 import {
   ConflictException,
   Injectable,
+  Logger,
   NotFoundException,
 } from '@nestjs/common';
 import { OrderStatus, Prisma } from '@prisma/client';
 import { AuditLogsService } from '../../audit-logs/audit-logs.service';
+import { bestEffort } from '../../common/utils/best-effort';
 import { collectionResponse, toSkipTake } from '../../common/utils/pagination';
 import { resolveOrderBy } from '../../common/utils/sort';
 import { applyStockDelta } from '../../inventory/stock-ledger';
+import { hasReservedStock } from '../../orders/order-stock';
 import { PrismaService } from '../../prisma/prisma.service';
 import { CustomerNotifierService } from '../../push/customer-notifier.service';
 import {
@@ -27,6 +30,8 @@ const CANCELLABLE: Prisma.OrderWhereInput = {
 
 @Injectable()
 export class StoreOrdersService {
+  private readonly logger = new Logger(StoreOrdersService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly audit: AuditLogsService,
@@ -81,7 +86,7 @@ export class StoreOrdersService {
     const order = await this.prisma.$transaction(async (tx) => {
       const existing = await tx.order.findFirst({
         where: { id: orderId, customerId },
-        include: { items: true },
+        include: { items: true, timeline: true },
       });
       if (!existing) throw new NotFoundException('Order not found.');
 
@@ -94,7 +99,9 @@ export class StoreOrdersService {
         throw new ConflictException('This order can no longer be cancelled.');
       }
 
-      for (const item of existing.items) {
+      // Manual or seeded orders never took stock or a coupon use.
+      const reserved = hasReservedStock(existing);
+      for (const item of reserved ? existing.items : []) {
         if (!item.productId) continue;
         await applyStockDelta(tx, {
           productId: item.productId,
@@ -105,7 +112,7 @@ export class StoreOrdersService {
           note: existing.number,
         });
       }
-      if (existing.couponCode) {
+      if (reserved && existing.couponCode) {
         await tx.coupon.updateMany({
           where: { code: existing.couponCode, usageCount: { gt: 0 } },
           data: { usageCount: { decrement: 1 } },
@@ -125,21 +132,25 @@ export class StoreOrdersService {
       });
     });
 
-    await this.audit.write({
-      action: 'update',
-      module: 'orders',
-      targetId: order.id,
-      targetLabel: order.number,
-      metadata: { source: 'store', customerId, status: 'CANCELLED', reason },
-      requestId: context.requestId,
-      ip: context.ip,
-    });
-    await this.notifier.notify(customerId, {
-      title: 'Order cancelled',
-      body: `Your order ${order.number} has been cancelled.`,
-      module: 'orders',
-      targetId: order.id,
-    });
+    await bestEffort(this.logger, `Audit of cancelled ${order.number}`, () =>
+      this.audit.write({
+        action: 'update',
+        module: 'orders',
+        targetId: order.id,
+        targetLabel: order.number,
+        metadata: { source: 'store', customerId, status: 'CANCELLED', reason },
+        requestId: context.requestId,
+        ip: context.ip,
+      }),
+    );
+    await bestEffort(this.logger, `Notification for ${order.number}`, () =>
+      this.notifier.notify(customerId, {
+        title: 'Order cancelled',
+        body: `Your order ${order.number} has been cancelled.`,
+        module: 'orders',
+        targetId: order.id,
+      }),
+    );
     return presentStoreOrder(order, await this.store.methodNames([order]));
   }
 }

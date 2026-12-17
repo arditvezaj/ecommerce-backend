@@ -62,7 +62,7 @@ Set the existing Next.js admin dashboard to REST mode:
 
 ```bash
 NEXT_PUBLIC_API_MODE=rest
-NEXT_PUBLIC_API_BASE_URL=http://localhost:3000
+NEXT_PUBLIC_API_BASE_URL=http://localhost:4000
 ```
 
 Protected routes require:

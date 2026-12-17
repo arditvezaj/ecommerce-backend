@@ -112,6 +112,7 @@ export class CategoriesService {
     if (dto.parentId && dto.parentId === id) {
       throw new ConflictException('A category cannot be its own parent.');
     }
+    if (dto.parentId) await this.assertNoCycle(id, dto.parentId);
     const category = await this.prisma.category.update({
       where: { id },
       data: {
@@ -132,6 +133,26 @@ export class CategoriesService {
       targetLabel: category.name,
     });
     return this.present(category);
+  }
+
+  /** A loop of parents would drop the whole branch from the store's tree. */
+  private async assertNoCycle(id: string, parentId: string) {
+    const seen = new Set<string>();
+    let current: string | null = parentId;
+    while (current && !seen.has(current)) {
+      if (current === id) {
+        throw new ConflictException(
+          'A category cannot be moved under one of its own subcategories.',
+        );
+      }
+      seen.add(current);
+      const row: { parentId: string | null } | null =
+        await this.prisma.category.findUnique({
+          where: { id: current },
+          select: { parentId: true },
+        });
+      current = row?.parentId ?? null;
+    }
   }
 
   async delete(id: string, force: boolean, audit: AuditLogInput) {

@@ -17,7 +17,7 @@
 3. Open Swagger:
 
    ```text
-   http://localhost:3000/docs
+   http://localhost:4000/docs
    ```
 
 The Docker API service runs migrations and seed data automatically.
@@ -90,8 +90,8 @@ reset the database with `pnpm prisma migrate reset`.
 Runtime docs:
 
 ```text
-http://localhost:3000/docs
-http://localhost:3000/docs-json
+http://localhost:4000/docs
+http://localhost:4000/docs-json
 ```
 
 Static OpenAPI JSON:
@@ -112,7 +112,7 @@ Set the Next.js admin dashboard to REST mode:
 
 ```env
 NEXT_PUBLIC_API_MODE=rest
-NEXT_PUBLIC_API_BASE_URL=http://localhost:3000
+NEXT_PUBLIC_API_BASE_URL=http://localhost:4000
 ```
 
 ## Recommended Continuation

@@ -24,6 +24,7 @@ import {
   UpdateOrderStatusDto,
 } from './dto/order.dto';
 import { ORDER_INCLUDE, presentOrder } from './order.presenter';
+import { hasReservedStock } from './order-stock';
 
 const SORT_FIELDS = {
   orderNumber: 'number',
@@ -122,7 +123,11 @@ export class OrdersService {
     const restock = status === 'CANCELLED';
 
     const order = await this.prisma.$transaction(async (tx) => {
-      if (restock) await this.restock(tx, current, actorId);
+      await this.claim(tx, current, status);
+      if (restock) {
+        await this.restock(tx, current, actorId);
+        await this.releaseCoupon(tx, current);
+      }
       const updated = await tx.order.update({
         where: { id },
         data: {
@@ -187,6 +192,7 @@ export class OrdersService {
     // A cancelled order was already restocked and is terminal, so reaching
     // this point means the items are still counted as sold.
     const order = await this.prisma.$transaction(async (tx) => {
+      await this.claim(tx, current, 'REFUNDED');
       await this.restock(tx, current, actorId);
       const updated = await tx.order.update({
         where: { id },
@@ -283,6 +289,39 @@ export class OrdersService {
   }
 
   /**
+   * Moves the order to its next status only if nobody changed it since it was
+   * loaded. Done before restocking, so two simultaneous cancels or refunds
+   * cannot both return the same items to stock.
+   */
+  private async claim(
+    tx: Prisma.TransactionClient,
+    order: LoadedOrder,
+    next: OrderStatus,
+  ) {
+    const claimed = await tx.order.updateMany({
+      where: { id: order.id, status: order.status },
+      data: { status: next },
+    });
+    if (claimed.count === 0) {
+      throw new ConflictException(
+        'The order was changed by someone else. Reload it and try again.',
+      );
+    }
+  }
+
+  /** Gives back the coupon use claimed at checkout, as customer cancels do. */
+  private async releaseCoupon(
+    tx: Prisma.TransactionClient,
+    order: LoadedOrder,
+  ) {
+    if (!order.couponCode || !hasReservedStock(order)) return;
+    await tx.coupon.updateMany({
+      where: { code: order.couponCode, usageCount: { gt: 0 } },
+      data: { usageCount: { decrement: 1 } },
+    });
+  }
+
+  /**
    * Returns the order's items to stock; skips items whose product was deleted.
    * Only orders whose placement took stock out (storefront checkout marks its
    * first timeline event with `stockReserved`) are restocked, so manual,
@@ -293,11 +332,7 @@ export class OrdersService {
     order: LoadedOrder,
     actorId: string | undefined,
   ) {
-    const reservedStock = order.timeline?.some((event) => {
-      const metadata = event.metadata as Record<string, unknown> | null;
-      return Boolean(metadata && metadata.stockReserved === true);
-    });
-    if (!reservedStock) return;
+    if (!hasReservedStock(order)) return;
     for (const item of order.items) {
       if (!item.productId) continue;
       const exists = await tx.product.findUnique({

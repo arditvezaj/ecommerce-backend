@@ -331,7 +331,10 @@ export class CatalogService {
       });
     }
     if (query.inStock) {
-      and.push({ OR: [{ trackInventory: false }, { stock: { gt: 0 } }] });
+      and.push({
+        availability: { not: 'UNAVAILABLE' },
+        OR: [{ trackInventory: false }, { stock: { gt: 0 } }],
+      });
     }
     if (query.onSale) {
       and.push({ discountPrice: { not: null } });

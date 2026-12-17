@@ -36,7 +36,9 @@ const baseOrder = (overrides: Record<string, unknown> = {}) => ({
 
 const setup = (current: Record<string, unknown>) => {
   const tx = {
+    coupon: { updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
     order: {
+      updateMany: jest.fn().mockResolvedValue({ count: 1 }),
       update: jest.fn(({ data }: any) =>
         Promise.resolve(
           baseOrder({
@@ -172,6 +174,50 @@ describe('OrdersService', () => {
 
     expect(tx.product.updateMany).not.toHaveBeenCalled();
     expect(tx.order.update).toHaveBeenCalled();
+  });
+
+  it('does not restock when someone else changed the order first', async () => {
+    const { service, tx } = setup({
+      status: 'PROCESSING',
+      timeline: reservedTimeline,
+    });
+    tx.order.updateMany.mockResolvedValue({ count: 0 });
+
+    await expect(
+      service.cancel('order-1', {}, 'user-1', {}),
+    ).rejects.toBeInstanceOf(ConflictException);
+    await expect(
+      service.refund('order-1', {}, 'user-1', {}),
+    ).rejects.toBeInstanceOf(ConflictException);
+    expect(tx.order.updateMany).toHaveBeenCalledWith({
+      where: { id: 'order-1', status: 'PROCESSING' },
+      data: { status: 'CANCELLED' },
+    });
+    expect(tx.product.updateMany).not.toHaveBeenCalled();
+    expect(tx.order.update).not.toHaveBeenCalled();
+  });
+
+  it('releases the coupon on cancel, only for orders placed at checkout', async () => {
+    const placed = setup({ couponCode: 'SAVE', timeline: reservedTimeline });
+    await placed.service.cancel('order-1', {}, 'user-1', {});
+    expect(placed.tx.coupon.updateMany).toHaveBeenCalledTimes(1);
+
+    const manual = setup({ couponCode: 'SAVE' });
+    await manual.service.cancel('order-1', {}, 'user-1', {});
+    expect(manual.tx.coupon.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('keeps a product unavailable when its stock comes back', async () => {
+    const { service, tx } = setup({ timeline: reservedTimeline });
+    tx.product.findUnique.mockResolvedValue({
+      id: 'product-1',
+      name: 'Hoodie',
+      trackInventory: true,
+      availability: 'UNAVAILABLE',
+    });
+    await service.cancel('order-1', {}, 'user-1', {});
+    expect(tx.product.updateMany).toHaveBeenCalled();
+    expect(tx.product.update).not.toHaveBeenCalled();
   });
 
   it('does not restock when only advancing fulfilment', async () => {

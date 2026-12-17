@@ -42,6 +42,7 @@ export function presentStoreProduct(
   const basePrice = toNumber(product.basePrice);
   const discountPrice = toNullableNumber(product.discountPrice);
   const tracks = product.trackInventory !== false;
+  const sellable = product.availability !== 'UNAVAILABLE';
   const images = (product.images ?? []).map((image: any) => ({
     id: image.id,
     url: image.url,
@@ -74,12 +75,12 @@ export function presentStoreProduct(
           ? toNumber(variant.price)
           : price,
       stockQuantity: variant.stock,
-      inStock: !tracks || variant.stock > 0,
+      inStock: sellable && (!tracks || variant.stock > 0),
     })),
     category: product.category ?? null,
     brand: product.brand ?? null,
     stockQuantity: product.stock,
-    inStock: !tracks || product.stock > 0,
+    inStock: sellable && (!tracks || product.stock > 0),
     featured: Boolean(product.featured),
     rating,
     seoTitle: product.seoTitle ?? '',

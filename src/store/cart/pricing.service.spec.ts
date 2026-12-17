@@ -50,6 +50,14 @@ const setup = (rows: any[], options: { coupon?: any; shipping?: any } = {}) => {
 };
 
 describe('PricingService', () => {
+  it('does not sell products an admin marked unavailable', async () => {
+    const { items, summary } = await setup([
+      line({ product: { availability: 'UNAVAILABLE' } }),
+    ]).quote('cust');
+    expect(items[0].available).toBe(false);
+    expect(summary.total).toBe(0);
+  });
+
   it('prices lines with tax and no coupon', async () => {
     const { summary, items } = await setup([line()]).quote('cust');
     expect(items[0]).toMatchObject({

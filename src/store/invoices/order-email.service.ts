@@ -72,7 +72,7 @@ export class OrderEmailService implements OnModuleInit, OnModuleDestroy {
     // Booted without a database (OpenAPI generation, contract tests).
     if (process.env.SKIP_PRISMA_CONNECT === 'true') return;
     const interval = Number(
-      this.config.get<string>('EMAIL_WORKER_INTERVAL_MS') ?? 30_000,
+      this.config.get<string>('EMAIL_WORKER_INTERVAL_MS') || 30_000,
     );
     this.timer = setInterval(() => this.kick(), interval);
     this.timer.unref();

@@ -476,10 +476,12 @@ export class InventoryService {
 
     await tx.product.update({
       where: { id: productId },
-      data: {
-        stock,
-        availability: stock <= 0 ? 'OUT_OF_STOCK' : 'AVAILABLE',
-      },
+      data: { stock },
+    });
+    // UNAVAILABLE is set by an admin; a stock change must not undo it.
+    await tx.product.updateMany({
+      where: { id: productId, availability: { not: 'UNAVAILABLE' } },
+      data: { availability: stock <= 0 ? 'OUT_OF_STOCK' : 'AVAILABLE' },
     });
   }
 

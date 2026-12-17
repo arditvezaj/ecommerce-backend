@@ -215,7 +215,7 @@ export class PricingService {
     );
 
     let unavailableReason: string | null = null;
-    if (product.status !== 'ACTIVE')
+    if (product.status !== 'ACTIVE' || product.availability === 'UNAVAILABLE')
       unavailableReason = 'This product is no longer available.';
     else if (product._count?.variants > 0 && !variant)
       unavailableReason = 'Please choose an option.';

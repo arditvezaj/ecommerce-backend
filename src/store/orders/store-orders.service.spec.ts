@@ -18,7 +18,7 @@ const order = {
   subtotal: 10,
   grandTotal: 10,
   items: [{ id: 'i1', productId: 'p1', variantId: null, quantity: 3 }],
-  timeline: [],
+  timeline: [{ status: 'PENDING', metadata: { stockReserved: true } }],
 };
 
 const setup = () => {
@@ -84,6 +84,15 @@ describe('StoreOrdersService', () => {
     );
     expect(notifier.notify).toHaveBeenCalled();
     expect(result.status).toBe('cancelled');
+  });
+
+  it('does not restock or release a coupon for orders that never took any', async () => {
+    const { service, tx } = setup();
+    tx.order.findFirst.mockResolvedValue({ ...order, timeline: [] });
+    jest.mocked(applyStockDelta).mockClear();
+    await service.cancel('cust-1', 'order-1', undefined);
+    expect(applyStockDelta).not.toHaveBeenCalled();
+    expect(tx.coupon.updateMany).not.toHaveBeenCalled();
   });
 
   it('refuses to cancel once the order has progressed', async () => {

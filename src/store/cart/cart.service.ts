@@ -94,6 +94,9 @@ export class CartService {
       include: { _count: { select: { variants: true } } },
     });
     if (!product) throw new NotFoundException('Product not found.');
+    if (product.availability === 'UNAVAILABLE') {
+      throw new BadRequestException('This product is no longer available.');
+    }
     if (product._count.variants > 0 && !dto.variantId) {
       throw new BadRequestException('Please choose a product option.');
     }

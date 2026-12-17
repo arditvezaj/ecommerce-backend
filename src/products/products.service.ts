@@ -169,7 +169,7 @@ export class ProductsService {
         await tx.productImage.deleteMany({ where: { productId: id } });
       }
       if (dto.variants) {
-        await tx.productVariant.deleteMany({ where: { productId: id } });
+        await this.syncVariants(tx, id, dto.variants);
       }
 
       const updated = await tx.product.update({
@@ -198,13 +198,6 @@ export class ProductsService {
           brandId: this.optionalId(dto.brandId),
           images: dto.images
             ? { create: this.imageData(dto.images) }
-            : undefined,
-          variants: dto.variants
-            ? {
-                create: dto.variants.map((variant) =>
-                  this.variantData(variant),
-                ),
-              }
             : undefined,
         },
         include: this.include,
@@ -457,6 +450,45 @@ export class ProductsService {
       where: { productId: { in: ids } },
       data: { productId: null },
     });
+  }
+
+  /**
+   * Makes the product's variants match the payload, pairing them by SKU.
+   * Existing rows are updated in place: deleting and recreating them would
+   * cascade to customers' cart lines, inventory and stock movements, and
+   * detach past order items from their variant.
+   */
+  private async syncVariants(
+    tx: Prisma.TransactionClient,
+    productId: string,
+    variants: ProductVariantDto[],
+  ) {
+    const existing = await tx.productVariant.findMany({
+      where: { productId },
+      select: { id: true, sku: true },
+    });
+    const unmatched = new Map(existing.map((row) => [row.sku, row.id]));
+    const changes = variants.map((variant) => {
+      const data = this.variantData(variant);
+      const id = unmatched.get(data.sku);
+      unmatched.delete(data.sku);
+      return { id, data };
+    });
+    if (unmatched.size) {
+      await tx.productVariant.deleteMany({
+        where: { id: { in: [...unmatched.values()] } },
+      });
+    }
+    for (const { id, data } of changes) {
+      if (id) {
+        await tx.productVariant.update({
+          where: { id },
+          data: { ...data, price: data.price ?? null },
+        });
+      } else {
+        await tx.productVariant.create({ data: { ...data, productId } });
+      }
+    }
   }
 
   private optionalId(value: string | null | undefined) {
