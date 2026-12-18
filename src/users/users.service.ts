@@ -33,6 +33,7 @@ import {
   UpdateUserStatusDto,
   UserQueryDto,
 } from './dto/user.dto';
+import { err, invalid, t } from '../common/i18n/translate';
 
 const SORT_FIELDS = {
   name: 'name',
@@ -198,9 +199,7 @@ export class UsersService {
     if (audit.actorId === id) {
       const effective = this.effectivePermissions(user, overrides);
       if (!this.permissions.hasPermission(effective, 'permissions', 'manage')) {
-        throw new ForbiddenException(
-          'You cannot remove your own permission to manage permissions.',
-        );
+        throw new ForbiddenException(err('user.cannotRemoveOwnPermission'));
       }
     }
 
@@ -239,13 +238,12 @@ export class UsersService {
     const current = await this.load(id);
     if (dto.password) {
       if (!dto.currentPassword) {
-        throw new BadRequestException({
-          message: 'Validation failed.',
-          issues: ['currentPassword is required to change the password.'],
-        });
+        throw new BadRequestException(
+          invalid([t('auth.currentPasswordRequired')]),
+        );
       }
       if (!(await argon2.verify(current.passwordHash, dto.currentPassword))) {
-        throw new UnauthorizedException('The current password is incorrect.');
+        throw new UnauthorizedException(err('auth.currentPasswordIncorrect'));
       }
     }
 
@@ -279,7 +277,7 @@ export class UsersService {
       where: { id },
       include: this.include,
     });
-    if (!user) throw new NotFoundException('User not found.');
+    if (!user) throw new NotFoundException(err('user.notFound'));
     return user;
   }
 
@@ -289,9 +287,7 @@ export class UsersService {
     actorId?: string,
   ) {
     if (actorId === id && status !== 'ACTIVE') {
-      throw new ConflictException(
-        'You cannot suspend or deactivate your own account.',
-      );
+      throw new ConflictException(err('user.cannotDeactivateSelf'));
     }
   }
 
@@ -307,10 +303,7 @@ export class UsersService {
       ? await this.prisma.role.findUnique({ where: { id: roleId } })
       : await this.prisma.role.findUnique({ where: { name: roleName } });
     if (!role) {
-      throw new BadRequestException({
-        message: 'Validation failed.',
-        issues: ['The selected role does not exist.'],
-      });
+      throw new BadRequestException(invalid([t('role.invalid')]));
     }
     return role;
   }

@@ -4,13 +4,11 @@ import {
   ForbiddenException,
   Injectable,
 } from '@nestjs/common';
+import { err } from '../common/i18n/translate';
 import type { RequestWithContext } from '../common/types';
 
 /** Role that works only in the web admin panel, never in the staff app. */
 export const PANEL_ONLY_ROLE = 'Administrator';
-
-export const PANEL_ONLY_MESSAGE =
-  'Administrators use the web admin panel. Staff mode in the app is for managers, workers and interns.';
 
 export const isPanelOnly = (roleName: string | undefined) =>
   roleName === PANEL_ONLY_ROLE;
@@ -24,7 +22,7 @@ export class StaffAppGuard implements CanActivate {
   canActivate(context: ExecutionContext) {
     const request = context.switchToHttp().getRequest<RequestWithContext>();
     if (isPanelOnly(request.user?.roleName)) {
-      throw new ForbiddenException(PANEL_ONLY_MESSAGE);
+      throw new ForbiddenException(err('auth.panelOnly'));
     }
     return true;
   }

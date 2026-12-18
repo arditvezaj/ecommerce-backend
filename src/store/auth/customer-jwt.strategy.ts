@@ -5,6 +5,7 @@ import { ExtractJwt, Strategy } from 'passport-jwt';
 import { PrismaService } from '../../prisma/prisma.service';
 import { isUuid, type AuthenticatedCustomer } from '../common/store.types';
 import { CUSTOMER_JWT } from './customer-jwt.guard';
+import { err } from '../../common/i18n/translate';
 
 interface CustomerJwtPayload {
   sub: string;
@@ -39,16 +40,14 @@ export class CustomerJwtStrategy extends PassportStrategy(
 
   async validate(payload: CustomerJwtPayload): Promise<AuthenticatedCustomer> {
     if (payload.typ !== 'customer' || !isUuid(payload.sub)) {
-      throw new UnauthorizedException(
-        'A valid customer access token is required.',
-      );
+      throw new UnauthorizedException(err('auth.customerTokenRequired'));
     }
     const customer = await this.prisma.customer.findUnique({
       where: { id: payload.sub },
       select: { id: true, email: true, name: true, status: true },
     });
     if (!customer || customer.status !== 'ACTIVE') {
-      throw new UnauthorizedException('The account is not active.');
+      throw new UnauthorizedException(err('auth.accountInactive'));
     }
     return { id: customer.id, email: customer.email, name: customer.name };
   }

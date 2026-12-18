@@ -13,6 +13,7 @@ import {
 import { resolveOrderBy } from '../common/utils/sort';
 import { PrismaService } from '../prisma/prisma.service';
 import { MediaQueryDto } from './dto/media.dto';
+import { err } from '../common/i18n/translate';
 
 const SORT_FIELDS = {
   filename: 'filename',
@@ -104,14 +105,14 @@ export class MediaService {
 
   async get(id: string) {
     const asset = await this.prisma.mediaAsset.findUnique({ where: { id } });
-    if (!asset) throw new NotFoundException('Media asset not found.');
+    if (!asset) throw new NotFoundException(err('media.notFound'));
     const { path: _path, ...rest } = asset;
     return { ...rest, imageUrl: rest.url, alt: rest.alt ?? '' };
   }
 
   async delete(id: string, audit: AuditLogInput) {
     const asset = await this.prisma.mediaAsset.findUnique({ where: { id } });
-    if (!asset) throw new NotFoundException('Media asset not found.');
+    if (!asset) throw new NotFoundException(err('media.notFound'));
     await this.prisma.mediaAsset.delete({ where: { id } });
     // Best-effort file removal: the record is gone even if the file is not.
     await unlink(asset.path).catch((error: unknown) =>

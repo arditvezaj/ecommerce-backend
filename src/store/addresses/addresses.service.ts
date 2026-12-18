@@ -1,6 +1,7 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 import { CreateAddressDto, UpdateAddressDto } from './dto/address.dto';
+import { err } from '../../common/i18n/translate';
 
 @Injectable()
 export class AddressesService {
@@ -17,7 +18,7 @@ export class AddressesService {
     const address = await this.prisma.customerAddress.findFirst({
       where: { id, customerId },
     });
-    if (!address) throw new NotFoundException('Address not found.');
+    if (!address) throw new NotFoundException(err('address.notFound'));
     return address;
   }
 

@@ -27,6 +27,8 @@ import {
 } from './dto/order.dto';
 import { ORDER_INCLUDE, presentOrder } from './order.presenter';
 import { hasReservedStock } from './order-stock';
+import type { NotificationKey } from '../common/i18n/notifications';
+import { err, orderStatusWord } from '../common/i18n/translate';
 
 const SORT_FIELDS = {
   orderNumber: 'number',
@@ -48,29 +50,13 @@ const CLEAR_REFUND_REQUEST = {
   refundRequestedById: null,
 };
 
-const CUSTOMER_MESSAGES: Partial<
-  Record<OrderStatus, (number: string) => { title: string; body: string }>
-> = {
-  PROCESSING: (n) => ({
-    title: 'Order confirmed',
-    body: `Your order ${n} is being prepared.`,
-  }),
-  SHIPPED: (n) => ({
-    title: 'Order shipped',
-    body: `Your order ${n} is on its way.`,
-  }),
-  DELIVERED: (n) => ({
-    title: 'Order delivered',
-    body: `Your order ${n} has been delivered.`,
-  }),
-  CANCELLED: (n) => ({
-    title: 'Order cancelled',
-    body: `Your order ${n} has been cancelled.`,
-  }),
-  REFUNDED: (n) => ({
-    title: 'Order refunded',
-    body: `A refund for order ${n} has been issued.`,
-  }),
+/** The customer notification for each status an order can move to. */
+const CUSTOMER_NOTIFICATIONS: Partial<Record<OrderStatus, NotificationKey>> = {
+  PROCESSING: 'orderConfirmed',
+  SHIPPED: 'orderShipped',
+  DELIVERED: 'orderDelivered',
+  CANCELLED: 'orderCancelled',
+  REFUNDED: 'orderRefunded',
 };
 
 type LoadedOrder = Prisma.OrderGetPayload<{
@@ -107,7 +93,7 @@ export class OrdersService {
       where: { id },
       include: ORDER_INCLUDE,
     });
-    if (!order) throw new NotFoundException('Order not found.');
+    if (!order) throw new NotFoundException(err('order.notFound'));
     return presentOrder(order);
   }
 
@@ -258,7 +244,9 @@ export class OrdersService {
     const current = await this.load(id);
     if (TERMINAL.includes(current.status)) {
       throw new ConflictException(
-        `Order is ${current.status.toLowerCase()} and cannot be refunded.`,
+        err('order.cannotRefund', {
+          status: orderStatusWord(current.status),
+        }),
       );
     }
     const reason = dto.reason.trim();
@@ -276,9 +264,7 @@ export class OrdersService {
         },
       });
       if (claimed.count === 0) {
-        throw new ConflictException(
-          'A refund was already requested for this order.',
-        );
+        throw new ConflictException(err('order.refundAlreadyRequested'));
       }
       const updated = await tx.order.update({
         where: { id },
@@ -309,8 +295,7 @@ export class OrdersService {
     });
 
     void this.staff?.notify({
-      title: 'Refund request',
-      body: `Order ${order.number}: ${reason}`,
+      text: { key: 'refundRequest', params: { number: order.number, reason } },
       module: 'orders',
       targetId: order.id,
       audience: { module: 'orders', action: 'approve' },
@@ -333,7 +318,7 @@ export class OrdersService {
         data: CLEAR_REFUND_REQUEST,
       });
       if (claimed.count === 0) {
-        throw new ConflictException('This order has no open refund request.');
+        throw new ConflictException(err('order.noOpenRefund'));
       }
       const updated = await tx.order.update({
         where: { id },
@@ -400,25 +385,27 @@ export class OrdersService {
       where: { id },
       include: { items: true, timeline: true },
     });
-    if (!order) throw new NotFoundException('Order not found.');
+    if (!order) throw new NotFoundException(err('order.notFound'));
     return order;
   }
 
   private assertTransition(order: LoadedOrder, next: OrderStatus) {
     if (TERMINAL.includes(order.status) && order.status !== next) {
       throw new ConflictException(
-        `Order is ${order.status.toLowerCase()} and can no longer change status.`,
+        err('order.statusLocked', {
+          status: orderStatusWord(order.status),
+        }),
       );
     }
     if (TERMINAL.includes(order.status) && order.status === next) {
       throw new ConflictException(
-        `Order is already ${order.status.toLowerCase()}.`,
+        err('order.alreadyInStatus', {
+          status: orderStatusWord(order.status),
+        }),
       );
     }
     if (next === 'CANCELLED' && order.status === 'DELIVERED') {
-      throw new ConflictException(
-        'Delivered orders cannot be cancelled. Issue a refund instead.',
-      );
+      throw new ConflictException(err('order.deliveredCannotCancel'));
     }
   }
 
@@ -437,9 +424,7 @@ export class OrdersService {
       data: { status: next },
     });
     if (claimed.count === 0) {
-      throw new ConflictException(
-        'The order was changed by someone else. Reload it and try again.',
-      );
+      throw new ConflictException(err('order.changedConcurrently'));
     }
   }
 
@@ -496,11 +481,11 @@ export class OrdersService {
     order: { id: string; number: string; customerId: string | null },
     status: OrderStatus,
   ) {
-    const message = CUSTOMER_MESSAGES[status];
-    if (!order.customerId || !message || !this.notifier) return;
+    const key = CUSTOMER_NOTIFICATIONS[status];
+    if (!order.customerId || !key || !this.notifier) return;
     this.notifier
       .notify(order.customerId, {
-        ...message(order.number),
+        text: { key, params: { number: order.number } },
         module: 'orders',
         targetId: order.id,
         data: { orderId: order.id, status: status.toLowerCase() },

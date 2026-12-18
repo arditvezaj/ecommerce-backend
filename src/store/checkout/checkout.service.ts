@@ -20,7 +20,8 @@ import {
 import { StoreSettingsService } from '../common/store-settings.service';
 import type { AuthenticatedCustomer } from '../common/store.types';
 import { InvoicesService } from '../invoices/invoices.service';
-import { parseLocale } from '../invoices/locale';
+import { parseLocale } from '../../common/i18n/locale';
+import { invalid, t } from '../../common/i18n/translate';
 import { OrderEmailService } from '../invoices/order-email.service';
 import { CheckoutAddressDto, CheckoutDto } from './dto/checkout.dto';
 
@@ -97,8 +98,7 @@ export class CheckoutService {
     );
     await bestEffort(this.logger, `Notification for ${placed.number}`, () =>
       this.notifier.notify(customer.id, {
-        title: 'Order received',
-        body: `We have received your order ${placed.number}.`,
+        text: { key: 'orderReceived', params: { number: placed.number } },
         module: 'orders',
         targetId: placed.id,
       }),
@@ -153,17 +153,14 @@ export class CheckoutService {
       tx,
     );
     const { summary } = quote;
-    if (quote.items.length === 0) issues.push('Your cart is empty.');
+    if (quote.items.length === 0) issues.push(t('cart.empty'));
     for (const item of quote.items.filter((line) => !line.available)) {
       issues.push(`${item.name}: ${item.unavailableReason}`);
     }
     if (dto.couponCode && summary.couponError) issues.push(summary.couponError);
     if (summary.shippingError) issues.push(summary.shippingError);
     if (issues.length) {
-      throw new BadRequestException({
-        message: 'Checkout validation failed.',
-        issues,
-      });
+      throw new BadRequestException(invalid(issues, 'errors.checkoutFailed'));
     }
 
     const number = generateOrderNumber();
@@ -191,10 +188,9 @@ export class CheckoutService {
         data: { usageCount: { increment: 1 } },
       });
       if (claimed.count === 0) {
-        throw new BadRequestException({
-          message: 'Checkout validation failed.',
-          issues: ['This coupon has reached its usage limit.'],
-        });
+        throw new BadRequestException(
+          invalid([t('coupon.usageLimit')], 'errors.checkoutFailed'),
+        );
       }
     }
 
@@ -267,8 +263,10 @@ export class CheckoutService {
   }) {
     if (!this.staff) return;
     await this.staff.notify({
-      title: 'New order',
-      body: `Order ${order.number} (${order.items.length} item${order.items.length === 1 ? '' : 's'}) is waiting to be packed.`,
+      text: {
+        key: 'newOrder',
+        params: { number: order.number, count: order.items.length },
+      },
       module: 'orders',
       targetId: order.id,
       audience: { module: 'orders', action: 'update' },
@@ -291,8 +289,13 @@ export class CheckoutService {
         before > product.lowStockThreshold
       ) {
         await this.staff.notify({
-          title: product.stock <= 0 ? 'Out of stock' : 'Low stock',
-          body: `${product.name}: ${Math.max(product.stock, 0)} left.`,
+          text:
+            product.stock <= 0
+              ? { key: 'outOfStock', params: { name: product.name } }
+              : {
+                  key: 'lowStock',
+                  params: { name: product.name, count: product.stock },
+                },
           module: 'inventory',
           targetId: product.id,
           audience: { module: 'inventory', action: 'update' },

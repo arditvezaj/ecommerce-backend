@@ -21,7 +21,7 @@ export class CatalogController {
     return this.catalog.config();
   }
 
-  /** Banner copy is localized by `?lang=sq|sr|en`, else by Accept-Language; English is the fallback. */
+  /** Banner copy is localized by `?lang=sq|en|de|sr`, else by Accept-Language; English is the fallback. */
   @Get('promotions')
   @ApiQuery({ name: 'lang', required: false, example: 'sq' })
   promotions(

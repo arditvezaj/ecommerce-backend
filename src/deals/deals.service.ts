@@ -22,6 +22,7 @@ import {
   DealQueryDto,
   UpdateDealDto,
 } from './dto/deal.dto';
+import { err } from '../common/i18n/translate';
 
 const SORT_FIELDS = {
   name: 'name',
@@ -62,7 +63,7 @@ export class DealsService {
 
   async get(id: string) {
     const deal = await this.prisma.coupon.findUnique({ where: { id } });
-    if (!deal) throw new NotFoundException('Deal not found.');
+    if (!deal) throw new NotFoundException(err('deal.notFound'));
     return this.present(deal);
   }
 
@@ -83,7 +84,7 @@ export class DealsService {
 
   async update(id: string, dto: UpdateDealDto, audit: AuditLogInput) {
     const existing = await this.prisma.coupon.findUnique({ where: { id } });
-    if (!existing) throw new NotFoundException('Deal not found.');
+    if (!existing) throw new NotFoundException(err('deal.notFound'));
     this.validate(dto, existing);
     const deal = await this.prisma.coupon.update({
       where: { id },
@@ -196,14 +197,14 @@ export class DealsService {
           ? toNumber(existing.value)
           : undefined;
     if (type === 'PERCENTAGE' && value !== undefined && value > 100) {
-      throw new BadRequestException('Percentage deals cannot exceed 100%.');
+      throw new BadRequestException(err('deal.percentageTooHigh'));
     }
 
     const startsAt =
       dto.startsAt !== undefined ? dto.startsAt : existing?.startsAt;
     const endsAt = dto.endsAt !== undefined ? dto.endsAt : existing?.endsAt;
     if (startsAt && endsAt && new Date(endsAt) <= new Date(startsAt)) {
-      throw new BadRequestException('endsAt must be after startsAt.');
+      throw new BadRequestException(err('deal.endsBeforeStart'));
     }
   }
 

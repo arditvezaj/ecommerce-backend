@@ -28,6 +28,7 @@ import {
   ProductVariantDto,
   UpdateProductDto,
 } from './dto/product.dto';
+import { err, invalid, t } from '../common/i18n/translate';
 
 const SORT_FIELDS = {
   name: 'name',
@@ -86,7 +87,7 @@ export class ProductsService {
       where: { id },
       include: this.include,
     });
-    if (!product) throw new NotFoundException('Product not found.');
+    if (!product) throw new NotFoundException(err('product.notFound'));
     return this.present(product);
   }
 
@@ -321,10 +322,9 @@ export class ProductsService {
       dto.basePrice !== undefined &&
       dto.discountPrice >= dto.basePrice
     ) {
-      throw new BadRequestException({
-        message: 'Validation failed.',
-        issues: ['discountPrice must be less than basePrice.'],
-      });
+      throw new BadRequestException(
+        invalid([t('product.discountNotBelowBase')]),
+      );
     }
 
     if (
@@ -333,10 +333,7 @@ export class ProductsService {
       dto.basePrice !== undefined &&
       dto.costPrice > dto.basePrice
     ) {
-      throw new BadRequestException({
-        message: 'Validation failed.',
-        issues: ['costPrice must be less than or equal to basePrice.'],
-      });
+      throw new BadRequestException(invalid([t('product.costAboveBase')]));
     }
   }
 
@@ -421,7 +418,7 @@ export class ProductsService {
 
   private async ensureExists(id: string) {
     const product = await this.prisma.product.findUnique({ where: { id } });
-    if (!product) throw new NotFoundException('Product not found.');
+    if (!product) throw new NotFoundException(err('product.notFound'));
     return product;
   }
 

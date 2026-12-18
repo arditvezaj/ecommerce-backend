@@ -11,6 +11,7 @@ import {
 } from '../decorators/permissions.decorator';
 import type { RequestWithContext } from '../types';
 import { PermissionsService } from '../../permissions/permissions.service';
+import { err } from '../i18n/translate';
 
 @Injectable()
 export class PermissionsGuard implements CanActivate {
@@ -34,7 +35,7 @@ export class PermissionsGuard implements CanActivate {
     const user = request.user;
 
     if (!user) {
-      throw new ForbiddenException('No authenticated user was found.');
+      throw new ForbiddenException(err('auth.noUser'));
     }
 
     const permissions =
@@ -50,9 +51,7 @@ export class PermissionsGuard implements CanActivate {
     );
 
     if (!allowed) {
-      throw new ForbiddenException(
-        'You do not have permission for this action.',
-      );
+      throw new ForbiddenException(err('auth.noPermission'));
     }
 
     return true;

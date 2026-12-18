@@ -15,6 +15,7 @@ import { resolveOrderBy } from '../common/utils/sort';
 import { PermissionsService } from '../permissions/permissions.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreateRoleDto, RoleQueryDto, UpdateRoleDto } from './dto/role.dto';
+import { err } from '../common/i18n/translate';
 
 const SORT_FIELDS = {
   name: 'name',
@@ -58,7 +59,7 @@ export class RolesService {
       where: { id },
       include: { _count: { select: { users: true } } },
     });
-    if (!role) throw new NotFoundException('Role not found.');
+    if (!role) throw new NotFoundException(err('role.notFound'));
     return this.present(role);
   }
 
@@ -84,10 +85,10 @@ export class RolesService {
 
   async update(id: string, dto: UpdateRoleDto, audit: AuditLogInput) {
     const existing = await this.prisma.role.findUnique({ where: { id } });
-    if (!existing) throw new NotFoundException('Role not found.');
+    if (!existing) throw new NotFoundException(err('role.notFound'));
     const name = dto.name?.trim();
     if (existing.system && name !== undefined && name !== existing.name) {
-      throw new ConflictException('System roles cannot be renamed.');
+      throw new ConflictException(err('role.systemRename'));
     }
 
     const role = await this.prisma.role.update({
@@ -118,11 +119,9 @@ export class RolesService {
       where: { id },
       include: { _count: { select: { users: true } } },
     });
-    if (!role) throw new NotFoundException('Role not found.');
-    if (role.system)
-      throw new ConflictException('System roles cannot be deleted.');
-    if (role._count.users > 0)
-      throw new ConflictException('Role is assigned to users.');
+    if (!role) throw new NotFoundException(err('role.notFound'));
+    if (role.system) throw new ConflictException(err('role.systemDelete'));
+    if (role._count.users > 0) throw new ConflictException(err('role.inUse'));
     await this.prisma.role.delete({ where: { id } });
     await this.audit.write({
       ...audit,

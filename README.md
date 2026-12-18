@@ -81,8 +81,10 @@ Collections return:
 Errors return:
 
 ```ts
-{ code, message, issues?, requestId? }
+{ code, errorKey, message, issues?, requestId? }
 ```
+
+`message` and `issues` (field validation, checkout problems) are in the language of the request's `Accept-Language` header: Albanian (`sq`), English (`en`), German (`de`) or Serbian (`sr`, Latin script), with English for anything else. `errorKey` (e.g. `brand.notFound`) is the same in every language, for clients that react to a specific error. All texts live in `src/common/i18n/messages.ts`: throw with `new NotFoundException(err('brand.notFound'))` and translate other customer-facing text with `t()`.
 
 CSV exports return JSON:
 

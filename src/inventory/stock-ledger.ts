@@ -1,5 +1,6 @@
 import { BadRequestException } from '@nestjs/common';
 import type { Prisma, StockMovementType } from '@prisma/client';
+import { err } from '../common/i18n/translate';
 
 export interface StockDeltaInput {
   productId: string;
@@ -33,7 +34,7 @@ export async function applyStockDelta(
       availability: true,
     },
   });
-  if (!product) throw new BadRequestException('Product no longer exists.');
+  if (!product) throw new BadRequestException(err('product.gone'));
   if (!product.trackInventory) return null;
 
   const variantId = input.variantId ?? null;
@@ -43,7 +44,7 @@ export async function applyStockDelta(
       select: { productId: true },
     });
     if (!variant || variant.productId !== product.id) {
-      throw new BadRequestException('Variant does not belong to product.');
+      throw new BadRequestException(err('product.variantMismatch'));
     }
     // Conditional update keeps concurrent checkouts from overselling.
     const updated = await tx.productVariant.updateMany({
@@ -56,7 +57,9 @@ export async function applyStockDelta(
       data: { stock: { increment: input.delta } },
     });
     if (updated.count === 0) {
-      throw new BadRequestException(`Insufficient stock for ${product.name}.`);
+      throw new BadRequestException(
+        err('inventory.insufficientStock', { name: product.name }),
+      );
     }
   }
 
@@ -70,7 +73,9 @@ export async function applyStockDelta(
     data: { stock: { increment: input.delta } },
   });
   if (updatedProduct.count === 0) {
-    throw new BadRequestException(`Insufficient stock for ${product.name}.`);
+    throw new BadRequestException(
+      err('inventory.insufficientStock', { name: product.name }),
+    );
   }
   const { stock: nextStock } = await tx.product.findUniqueOrThrow({
     where: { id: product.id },

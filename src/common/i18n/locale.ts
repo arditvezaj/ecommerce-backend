@@ -1,5 +1,5 @@
-/** Languages the store writes invoices and emails in. Serbian is Latin script. */
-export const SUPPORTED_LOCALES = ['sq', 'sr', 'en'] as const;
+/** Languages the store speaks: invoices, emails and API errors. Serbian is Latin script. */
+export const SUPPORTED_LOCALES = ['sq', 'en', 'de', 'sr'] as const;
 export type StoreLocale = (typeof SUPPORTED_LOCALES)[number];
 
 const isSupported = (code: string): code is StoreLocale =>
@@ -48,4 +48,5 @@ export const INTL_LOCALE: Record<StoreLocale, string> = {
   sq: 'sq-AL',
   sr: 'sr-Latn-RS',
   en: 'en-US',
+  de: 'de-DE',
 };

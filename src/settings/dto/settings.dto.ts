@@ -13,6 +13,7 @@ import {
   Min,
   ValidateIf,
 } from 'class-validator';
+import { SUPPORTED_LOCALES } from '../../common/i18n/locale';
 import { Alias } from '../../common/decorators/alias.decorator';
 
 const emptyToUndefined = (_: unknown, value: unknown) =>
@@ -82,9 +83,9 @@ export class UpdateSettingsDto {
   @MaxLength(64)
   taxNumber?: string;
 
-  /** Invoice/email language when an order has none (sq, sr or en). */
+  /** Invoice/email language when an order has none (sq, en, de or sr). */
   @IsOptional()
-  @IsIn(['sq', 'sr', 'en'])
+  @IsIn(SUPPORTED_LOCALES)
   defaultLocale?: string;
 
   @IsOptional()

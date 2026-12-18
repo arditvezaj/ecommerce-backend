@@ -24,6 +24,7 @@ import { PermissionsGuard } from '../common/guards/permissions.guard';
 import type { AuthenticatedUser, RequestWithContext } from '../common/types';
 import { MediaQueryDto, UploadImageDto } from './dto/media.dto';
 import { MediaService } from './media.service';
+import { err } from '../common/i18n/translate';
 
 const IMAGE_EXTENSIONS: Record<string, string> = {
   'image/jpeg': '.jpg',
@@ -71,12 +72,7 @@ export class MediaController {
         if (IMAGE_EXTENSIONS[file.mimetype]) {
           cb(null, true);
         } else {
-          cb(
-            new BadRequestException(
-              'Only JPEG, PNG, WebP, GIF or AVIF images can be uploaded.',
-            ),
-            false,
-          );
+          cb(new BadRequestException(err('media.invalidType')), false);
         }
       },
     }),
@@ -99,9 +95,7 @@ export class MediaController {
     @Req() req: RequestWithContext,
   ) {
     if (!file) {
-      throw new BadRequestException(
-        'An image file is required (field "file").',
-      );
+      throw new BadRequestException(err('media.fileRequired'));
     }
     return this.media.createImage(file, dto.alt, user.id, {
       actorId: user.id,

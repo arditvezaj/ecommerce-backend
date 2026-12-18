@@ -29,6 +29,7 @@ import {
   RegisterCustomerDto,
   UpdateCustomerProfileDto,
 } from './dto/customer-auth.dto';
+import { err } from '../../common/i18n/translate';
 
 const AUTH_THROTTLE = { default: { limit: 10, ttl: 60_000 } };
 
@@ -107,7 +108,7 @@ export class CustomerAuthController {
     @CurrentCustomer() customer: AuthenticatedCustomer,
     @UploadedFile() file?: Express.Multer.File,
   ) {
-    if (!file) throw new BadRequestException('An image file is required.');
+    if (!file) throw new BadRequestException(err('upload.imageRequired'));
     return this.auth.updateAvatar(
       customer.id,
       publicUploadUrl('avatars', file.filename),

@@ -8,6 +8,7 @@ import {
   CreateStoreReviewDto,
   MyReviewsQueryDto,
 } from './dto/store-review.dto';
+import { err } from '../../common/i18n/translate';
 
 @Injectable()
 export class StoreReviewsService {
@@ -26,8 +27,7 @@ export class StoreReviewsService {
       where: { customerId: customer.id, productId },
       select: { id: true },
     });
-    if (existing)
-      throw new ConflictException('You have already reviewed this product.');
+    if (existing) throw new ConflictException(err('review.alreadyReviewed'));
 
     // Reviews are moderated in the admin dashboard before they are published.
     const review = await this.prisma.review.create({

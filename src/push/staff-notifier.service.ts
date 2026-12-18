@@ -1,12 +1,16 @@
 import { Injectable, Logger } from '@nestjs/common';
 import type { PermissionAction, PermissionModule } from '../common/constants';
+import {
+  notificationColumns,
+  type NotificationText,
+} from '../common/i18n/notifications';
 import { PermissionsService } from '../permissions/permissions.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { PushService } from './push.service';
 
 export interface StaffNotice {
-  title: string;
-  body: string;
+  /** What it says; the panel shows it in each reader's language, pushes in each device's. */
+  text: NotificationText;
   /** Notification module, also used by the app to route a tapped push. */
   module: 'orders' | 'inventory';
   targetId?: string;
@@ -37,16 +41,14 @@ export class StaffNotifierService {
     try {
       await this.prisma.notification.create({
         data: {
-          title: notice.title,
-          body: notice.body,
+          ...notificationColumns(notice.text),
           module: notice.module,
           targetId: notice.targetId,
         },
       });
       const recipients = await this.recipients(notice.audience);
       await this.push.sendToStaff(recipients, {
-        title: notice.title,
-        body: notice.body,
+        text: notice.text,
         data: {
           ...notice.data,
           scope: 'staff',

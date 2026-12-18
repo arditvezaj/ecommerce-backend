@@ -1,4 +1,5 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
+import { err } from '../common/i18n/translate';
 import { toNumber } from '../common/utils/number';
 import type { PermissionMap } from '../common/types';
 import { PermissionsService } from '../permissions/permissions.service';
@@ -89,6 +90,6 @@ export class StaffLookupService {
       }
     }
 
-    throw new NotFoundException(`Nothing found for "${code}".`);
+    throw new NotFoundException(err('lookup.nothingFound', { code }));
   }
 }

@@ -4,6 +4,7 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import { AuthGuard } from '@nestjs/passport';
+import { err } from '../i18n/translate';
 
 @Injectable()
 export class JwtAuthGuard extends AuthGuard('jwt') {
@@ -11,9 +12,9 @@ export class JwtAuthGuard extends AuthGuard('jwt') {
     return super.canActivate(context);
   }
 
-  handleRequest<TUser>(err: unknown, user: TUser | false) {
-    if (err || !user) {
-      throw new UnauthorizedException('A valid access token is required.');
+  handleRequest<TUser>(error: unknown, user: TUser | false) {
+    if (error || !user) {
+      throw new UnauthorizedException(err('auth.accessTokenRequired'));
     }
 
     return user;

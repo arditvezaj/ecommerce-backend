@@ -13,8 +13,9 @@ import {
   type SellerSnapshot,
 } from './invoice-document';
 import { renderInvoicePdf } from './invoice-pdf';
-import { resolveLocale } from './locale';
+import { resolveLocale } from '../../common/i18n/locale';
 import { LogoLoader } from './logo-loader';
+import { err } from '../../common/i18n/translate';
 
 export const INVOICE_SEQUENCE = 'invoice';
 /** Lifetime of a signed invoice download link. */
@@ -84,7 +85,7 @@ export class InvoicesService {
             customer: { select: { name: true, email: true } },
           },
         });
-        if (!order) throw new NotFoundException('Order not found.');
+        if (!order) throw new NotFoundException(err('order.notFound'));
         const settings = await tx.appSettings.findUnique({
           where: { singleton: true },
         });
@@ -176,7 +177,7 @@ export class InvoicesService {
       where: { id: orderId, customerId },
       select: { id: true },
     });
-    if (!owned) throw new NotFoundException('Order not found.');
+    if (!owned) throw new NotFoundException(err('order.notFound'));
     return this.render(orderId);
   }
 
@@ -186,7 +187,7 @@ export class InvoicesService {
       where: { id: orderId, customerId },
       select: { id: true },
     });
-    if (!owned) throw new NotFoundException('Order not found.');
+    if (!owned) throw new NotFoundException(err('order.notFound'));
     const token = await this.jwt.signAsync(
       { sub: orderId, cid: customerId, typ: LINK_TYPE },
       {
@@ -213,14 +214,14 @@ export class InvoicesService {
         secret: customerAccessSecret(this.config),
       });
     } catch {
-      throw new NotFoundException('Invoice link is invalid or has expired.');
+      throw new NotFoundException(err('invoice.linkInvalid'));
     }
     if (
       payload.typ !== LINK_TYPE ||
       !isUuid(payload.sub) ||
       !isUuid(payload.cid)
     ) {
-      throw new NotFoundException('Invoice link is invalid or has expired.');
+      throw new NotFoundException(err('invoice.linkInvalid'));
     }
     return this.renderForCustomer(payload.cid, payload.sub);
   }

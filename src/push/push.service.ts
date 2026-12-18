@@ -1,11 +1,22 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { resolveLocale } from '../common/i18n/locale';
+import {
+  renderNotification,
+  type NotificationText,
+} from '../common/i18n/notifications';
 import { PrismaService } from '../prisma/prisma.service';
 
 export interface PushMessage {
-  title: string;
-  body: string;
+  /** Written per device, in the language the device registered with. */
+  text: NotificationText;
   data?: Record<string, unknown>;
+}
+
+/** A registered device: its Expo token and app language (null for devices registered before languages were saved). */
+interface PushDevice {
+  token: string;
+  locale: string | null;
 }
 
 type ExpoTickets = {
@@ -45,12 +56,9 @@ export class PushService {
       // would be an unhandled rejection and stop the process.
       const tokens = await this.prisma.devicePushToken.findMany({
         where: { customerId },
-        select: { token: true },
+        select: { token: true, locale: true },
       });
-      const stale = await this.send(
-        tokens.map(({ token }) => token),
-        message,
-      );
+      const stale = await this.send(tokens, message);
       if (stale.length) {
         await this.prisma.devicePushToken.deleteMany({
           where: { token: { in: stale } },
@@ -65,12 +73,9 @@ export class PushService {
     await this.guard(async () => {
       const tokens = await this.prisma.staffDevicePushToken.findMany({
         where: { userId: { in: userIds } },
-        select: { token: true },
+        select: { token: true, locale: true },
       });
-      const stale = await this.send(
-        tokens.map(({ token }) => token),
-        message,
-      );
+      const stale = await this.send(tokens, message);
       if (stale.length) {
         await this.prisma.staffDevicePushToken.deleteMany({
           where: { token: { in: stale } },
@@ -89,9 +94,19 @@ export class PushService {
     }
   }
 
-  /** Sends one message to each token; returns tokens Expo says are gone. */
-  private async send(tokens: string[], message: PushMessage) {
-    if (!tokens.length) return [];
+  /**
+   * Sends the message to each device in its own language (else the store's
+   * default language); returns tokens Expo says are gone.
+   */
+  private async send(devices: PushDevice[], message: PushMessage) {
+    if (!devices.length) return [];
+    const tokens = devices.map(({ token }) => token);
+    const settings = devices.some(({ locale }) => !locale)
+      ? await this.prisma.appSettings.findUnique({
+          where: { singleton: true },
+          select: { defaultLocale: true },
+        })
+      : null;
     const accessToken = this.config.get<string>('EXPO_ACCESS_TOKEN');
     const response = await fetch(EXPO_PUSH_URL, {
       method: 'POST',
@@ -101,11 +116,13 @@ export class PushService {
         ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
       },
       body: JSON.stringify(
-        tokens.map((token) => ({
+        devices.map(({ token, locale }) => ({
           to: token,
           sound: 'default',
-          title: message.title,
-          body: message.body,
+          ...renderNotification(
+            message.text,
+            resolveLocale(locale, settings?.defaultLocale),
+          ),
           data: message.data ?? {},
         })),
       ),

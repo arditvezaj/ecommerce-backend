@@ -92,7 +92,8 @@ export class CreateWarehouseDto {
 
   @IsString()
   @Matches(/^[A-Za-z0-9_-]{1,32}$/, {
-    message: 'code may only contain letters, digits, - and _ (max 32).',
+    // A catalogue key: the validation factory translates it.
+    message: 'validation.warehouseCode',
   })
   code!: string;
 

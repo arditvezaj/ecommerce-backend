@@ -20,6 +20,7 @@ import {
   CreateCategoryDto,
   UpdateCategoryDto,
 } from './dto/category.dto';
+import { err } from '../common/i18n/translate';
 
 @Injectable()
 export class CategoriesService {
@@ -78,7 +79,7 @@ export class CategoriesService {
         _count: { select: { products: true, children: true } },
       },
     });
-    if (!category) throw new NotFoundException('Category not found.');
+    if (!category) throw new NotFoundException(err('category.notFound'));
     return this.present(category);
   }
 
@@ -110,7 +111,7 @@ export class CategoriesService {
 
   async update(id: string, dto: UpdateCategoryDto, audit: AuditLogInput) {
     if (dto.parentId && dto.parentId === id) {
-      throw new ConflictException('A category cannot be its own parent.');
+      throw new ConflictException(err('category.ownParent'));
     }
     if (dto.parentId) await this.assertNoCycle(id, dto.parentId);
     const category = await this.prisma.category.update({
@@ -141,9 +142,7 @@ export class CategoriesService {
     let current: string | null = parentId;
     while (current && !seen.has(current)) {
       if (current === id) {
-        throw new ConflictException(
-          'A category cannot be moved under one of its own subcategories.',
-        );
+        throw new ConflictException(err('category.underDescendant'));
       }
       seen.add(current);
       const row: { parentId: string | null } | null =
@@ -157,15 +156,13 @@ export class CategoriesService {
 
   async delete(id: string, force: boolean, audit: AuditLogInput) {
     const category = await this.prisma.category.findUnique({ where: { id } });
-    if (!category) throw new NotFoundException('Category not found.');
+    if (!category) throw new NotFoundException(err('category.notFound'));
 
     const referenced = await this.prisma.product.count({
       where: { categoryId: id },
     });
     if (referenced > 0 && !force) {
-      throw new ConflictException(
-        'Category is referenced by products. Pass force=true to detach products before deletion.',
-      );
+      throw new ConflictException(err('category.inUse'));
     }
 
     await this.prisma.$transaction(async (tx) => {

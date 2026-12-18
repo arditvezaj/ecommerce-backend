@@ -15,6 +15,8 @@ import { PrismaService } from '../prisma/prisma.service';
 import { PushService } from '../push/push.service';
 import { RegisterDeviceDto } from '../store/devices/dto/device.dto';
 import { StaffAppGuard } from './staff-app.guard';
+import { requestedLocale } from '../common/i18n/request-locale';
+import { err } from '../common/i18n/translate';
 
 /** Registers the staff app's Expo push token for staff alerts. */
 @ApiTags('staff-app')
@@ -33,13 +35,24 @@ export class StaffDevicesController {
     @Body() dto: RegisterDeviceDto,
   ) {
     if (!this.push.isValidToken(dto.token)) {
-      throw new BadRequestException('token must be an Expo push token.');
+      throw new BadRequestException(err('push.invalidToken'));
     }
-    // A phone handed to another staff member moves to that account.
+    // A phone handed to another staff member moves to that account. Alerts
+    // are written in the app language it registers with.
+    const locale = requestedLocale();
     const device = await this.prisma.staffDevicePushToken.upsert({
       where: { token: dto.token },
-      create: { token: dto.token, platform: dto.platform, userId: user.id },
-      update: { userId: user.id, platform: dto.platform },
+      create: {
+        token: dto.token,
+        platform: dto.platform,
+        userId: user.id,
+        locale,
+      },
+      update: {
+        userId: user.id,
+        platform: dto.platform,
+        ...(locale ? { locale } : {}),
+      },
     });
     return { id: device.id, token: device.token, platform: device.platform };
   }

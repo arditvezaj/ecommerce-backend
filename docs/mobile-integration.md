@@ -62,7 +62,7 @@ Login, register and refresh are rate-limited (10 per minute per IP).
   - `PATCH` and `DELETE /store/cart/items/:id`, `DELETE /store/cart`.
   - `POST /store/cart/merge` `{ items: [...] }` merges a guest cart kept on the device into the server cart after login.
 - **Coupons:** `POST /store/coupons/validate` `{ code }`
-- **Checkout:** `POST /store/checkout` `{ addressId | shippingAddress, billingAddress?, shippingMethodId, paymentMethodId, couponCode?, note? }`. It re-prices the cart, reserves stock, records the coupon use, creates a `pending` order and clears the cart. Validation problems return 400 with an `issues[]` list. The request's `Accept-Language` (`sq`, `sr` or `en`) is saved on the order and sets the language of its invoice and confirmation email; the order response already includes `invoice`.
+- **Checkout:** `POST /store/checkout` `{ addressId | shippingAddress, billingAddress?, shippingMethodId, paymentMethodId, couponCode?, note? }`. It re-prices the cart, reserves stock, records the coupon use, creates a `pending` order and clears the cart. Validation problems return 400 with an `issues[]` list. The request's `Accept-Language` (`sq`, `en`, `de` or `sr`) is saved on the order and sets the language of its invoice and confirmation email; the order response already includes `invoice`.
 - **Orders:** `GET /store/orders`, `GET /store/orders/:id`, and `POST /store/orders/:id/cancel`. Cancelling is allowed while `canCancel` is true (pending, or processing and unpaid).
 - **Invoices:** see [Invoices](#invoices) below.
 - **Addresses:** CRUD on `/store/addresses`, plus `PATCH /store/addresses/:id/default`
@@ -129,6 +129,15 @@ The customer gets an in-app notification plus a push when an order is placed
 or its status changes (processing, shipped, delivered, cancelled, refunded).
 The push `data` contains `{ module: 'orders', targetId: <orderId> }` for deep
 linking. Tokens Expo reports as unregistered are removed automatically.
+
+**Languages.** Notifications are stored as a message key plus values, so each
+reader sees them in their own language: `GET /store/notifications` and
+`GET /notifications` translate them into the request's `Accept-Language`
+(`sq`, `en`, `de` or `sr`). A push is written in the language the device sent
+when it registered (`POST /store/devices`, `POST /staff/devices`), or the
+store's default language for devices registered before that was saved.
+Register the token again after the user changes the app language. Notifications
+staff type in the web panel are shown exactly as typed.
 
 ## Staff mode (managers, workers, interns)
 

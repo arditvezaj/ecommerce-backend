@@ -19,6 +19,7 @@ import {
 } from '../common/store-presenters';
 import { StoreSettingsService } from '../common/store-settings.service';
 import { StoreOrderQueryDto } from './dto/store-order.dto';
+import { err } from '../../common/i18n/translate';
 
 /** Orders a customer may still cancel themselves (mirrors canCustomerCancel). */
 const CANCELLABLE: Prisma.OrderWhereInput = {
@@ -73,7 +74,7 @@ export class StoreOrdersService {
       include: STORE_ORDER_INCLUDE,
     });
     // Other customers' orders are indistinguishable from missing ones.
-    if (!order) throw new NotFoundException('Order not found.');
+    if (!order) throw new NotFoundException(err('order.notFound'));
     return presentStoreOrder(order, await this.store.methodNames([order]));
   }
 
@@ -88,7 +89,7 @@ export class StoreOrdersService {
         where: { id: orderId, customerId },
         include: { items: true, timeline: true },
       });
-      if (!existing) throw new NotFoundException('Order not found.');
+      if (!existing) throw new NotFoundException(err('order.notFound'));
 
       // Conditional update: a concurrent admin status change wins cleanly.
       const claimed = await tx.order.updateMany({
@@ -96,7 +97,7 @@ export class StoreOrdersService {
         data: { status: 'CANCELLED' },
       });
       if (claimed.count === 0) {
-        throw new ConflictException('This order can no longer be cancelled.');
+        throw new ConflictException(err('order.cannotCancel'));
       }
 
       // Manual or seeded orders never took stock or a coupon use.
@@ -145,8 +146,7 @@ export class StoreOrdersService {
     );
     await bestEffort(this.logger, `Notification for ${order.number}`, () =>
       this.notifier.notify(customerId, {
-        title: 'Order cancelled',
-        body: `Your order ${order.number} has been cancelled.`,
+        text: { key: 'orderCancelled', params: { number: order.number } },
         module: 'orders',
         targetId: order.id,
       }),

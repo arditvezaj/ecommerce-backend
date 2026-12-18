@@ -5,6 +5,7 @@ import { ExtractJwt, Strategy } from 'passport-jwt';
 import { PermissionsService } from '../../permissions/permissions.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import type { AuthenticatedUser } from '../../common/types';
+import { err } from '../../common/i18n/translate';
 
 interface JwtPayload {
   sub: string;
@@ -30,7 +31,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
 
   async validate(payload: JwtPayload): Promise<AuthenticatedUser> {
     if (payload.typ && payload.typ !== 'admin') {
-      throw new UnauthorizedException('A valid access token is required.');
+      throw new UnauthorizedException(err('auth.accessTokenRequired'));
     }
 
     const user = await this.prisma.user.findUnique({
@@ -39,7 +40,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
     });
 
     if (!user || user.status !== 'ACTIVE') {
-      throw new UnauthorizedException('The account is not active.');
+      throw new UnauthorizedException(err('auth.accountInactive'));
     }
 
     const permissions =

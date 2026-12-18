@@ -17,6 +17,7 @@ import {
   ShippingMethodQueryDto,
   UpdateShippingMethodDto,
 } from './dto/shipping-method.dto';
+import { err } from '../common/i18n/translate';
 
 const SORT_FIELDS = {
   name: 'name',
@@ -59,7 +60,7 @@ export class ShippingMethodsService {
     const method = await this.prisma.shippingMethod.findUnique({
       where: { id },
     });
-    if (!method) throw new NotFoundException('Shipping method not found.');
+    if (!method) throw new NotFoundException(err('shippingMethod.notFound'));
     return presentShipping(method);
   }
 

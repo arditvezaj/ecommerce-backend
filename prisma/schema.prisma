@@ -395,6 +395,8 @@ model DevicePushToken {
   customer   Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
   token      String   @unique
   platform   String?
+  /// App language when the device registered (sq, en, de or sr); its pushes are written in it.
+  locale     String?
   createdAt  DateTime @default(now())
   updatedAt  DateTime @updatedAt
 }
@@ -408,6 +410,8 @@ model StaffDevicePushToken {
   user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   token     String   @unique
   platform  String?
+  /// App language when the device registered (sq, en, de or sr); its pushes are written in it.
+  locale    String?
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -415,39 +419,39 @@ model StaffDevicePushToken {
 }
 
 model Order {
-  id                String               @id @default(uuid()) @db.Uuid
-  number            String               @unique
-  customerId        String?              @db.Uuid
-  customer          Customer?            @relation(fields: [customerId], references: [id])
-  status            OrderStatus          @default(PENDING)
-  paymentStatus     PaymentStatus        @default(PENDING)
-  fulfillmentStatus FulfillmentStatus    @default(UNFULFILLED)
-  subtotal          Decimal              @db.Decimal(12, 2)
-  discountTotal     Decimal              @default(0) @db.Decimal(12, 2)
-  taxTotal          Decimal              @default(0) @db.Decimal(12, 2)
-  shippingTotal     Decimal              @default(0) @db.Decimal(12, 2)
-  grandTotal        Decimal              @db.Decimal(12, 2)
-  shippingAddress   Json                 @default("{}")
-  billingAddress    Json                 @default("{}")
-  internalNotes     String?
-  customerNote      String?
-  couponCode        String?
-  shippingMethodId  String?              @db.Uuid
-  paymentMethodId   String?              @db.Uuid
-  /// Customer's language at checkout (sq, sr or en), from Accept-Language.
+  id                  String               @id @default(uuid()) @db.Uuid
+  number              String               @unique
+  customerId          String?              @db.Uuid
+  customer            Customer?            @relation(fields: [customerId], references: [id])
+  status              OrderStatus          @default(PENDING)
+  paymentStatus       PaymentStatus        @default(PENDING)
+  fulfillmentStatus   FulfillmentStatus    @default(UNFULFILLED)
+  subtotal            Decimal              @db.Decimal(12, 2)
+  discountTotal       Decimal              @default(0) @db.Decimal(12, 2)
+  taxTotal            Decimal              @default(0) @db.Decimal(12, 2)
+  shippingTotal       Decimal              @default(0) @db.Decimal(12, 2)
+  grandTotal          Decimal              @db.Decimal(12, 2)
+  shippingAddress     Json                 @default("{}")
+  billingAddress      Json                 @default("{}")
+  internalNotes       String?
+  customerNote        String?
+  couponCode          String?
+  shippingMethodId    String?              @db.Uuid
+  paymentMethodId     String?              @db.Uuid
+  /// Customer's language at checkout (sq, en, de or sr), from Accept-Language.
   /// Invoices and order emails use it; null falls back to the store default.
-  locale            String?
+  locale              String?
   /// Set when a staff member asks a manager to refund the order (staff
   /// app); cleared when the refund is issued or the request is declined.
   refundRequestedAt   DateTime?
   refundRequestReason String?
   refundRequestedById String?              @db.Uuid
-  items             OrderItem[]
-  timeline          OrderTimelineEvent[]
-  invoice           Invoice?
-  emailJobs         EmailJob[]
-  createdAt         DateTime             @default(now())
-  updatedAt         DateTime             @updatedAt
+  items               OrderItem[]
+  timeline            OrderTimelineEvent[]
+  invoice             Invoice?
+  emailJobs           EmailJob[]
+  createdAt           DateTime             @default(now())
+  updatedAt           DateTime             @updatedAt
 
   @@index([refundRequestedAt])
 }
@@ -594,17 +598,22 @@ model Review {
 }
 
 model Notification {
-  id         String             @id @default(uuid()) @db.Uuid
-  title      String
-  body       String
-  module     String?
-  targetId   String?
-  userId     String?            @db.Uuid
-  customerId String?            @db.Uuid
-  status     NotificationStatus @default(UNREAD)
-  readAt     DateTime?
-  createdAt  DateTime           @default(now())
-  updatedAt  DateTime           @updatedAt
+  id            String             @id @default(uuid()) @db.Uuid
+  /// English text; shown as is when messageKey is empty (notifications written by staff).
+  title         String
+  body          String
+  /// System notifications: catalogue key (src/common/i18n/notifications.ts) and its values,
+  /// so each reader sees the notification in their own language.
+  messageKey    String?
+  messageParams Json?
+  module        String?
+  targetId      String?
+  userId        String?            @db.Uuid
+  customerId    String?            @db.Uuid
+  status        NotificationStatus @default(UNREAD)
+  readAt        DateTime?
+  createdAt     DateTime           @default(now())
+  updatedAt     DateTime           @updatedAt
 }
 
 model AuditLog {
@@ -636,7 +645,7 @@ model AppSettings {
   storeAddress           String?
   /// Tax / business registration number printed on invoices.
   taxNumber              String?
-  /// Language for invoices and emails when an order has none: sq, sr or en.
+  /// Language for invoices and emails when an order has none: sq, en, de or sr.
   defaultLocale          String     @default("sq")
   defaultWarehouseId     String?    @db.Uuid
   defaultWarehouse       Warehouse? @relation(fields: [defaultWarehouseId], references: [id])

@@ -1,7 +1,7 @@
 import { inflateSync } from 'zlib';
 import { buildInvoiceDocument, type InvoiceOrder } from './invoice-document';
 import { renderInvoicePdf } from './invoice-pdf';
-import { parseLocale, resolveLocale } from './locale';
+import { parseLocale, resolveLocale } from '../../common/i18n/locale';
 import { buildOrderConfirmationEmail } from './order-email';
 
 /** Stored order as Prisma returns it (Decimal-like strings). */
@@ -199,6 +199,30 @@ describe('invoice document', () => {
       expect(doc.seller.lines).toContain('Nr. fiskal: 811234567');
     });
 
+    it('German', () => {
+      const doc = build('de', {
+        subtotal: '1250',
+        grandTotal: '1350',
+        discountTotal: '0',
+      });
+      const t = totals(doc);
+      expect(doc.title).toBe('Rechnung');
+      expect(doc.meta[1]).toEqual({
+        label: 'Rechnungsdatum',
+        value: '15. Dezember 2026',
+      });
+      expect(t.subtotal).toMatchObject({
+        label: 'Zwischensumme',
+        value: '1.250,00 €',
+      });
+      expect(t.shipping.value).toBe('Kostenlos');
+      expect(t.tax.label).toBe('MwSt.');
+      expect(doc.payment).toContainEqual({
+        label: 'Zahlungsstatus',
+        value: 'Ausstehend',
+      });
+    });
+
     it('Serbian, in Latin script', () => {
       const doc = build('sr', {
         subtotal: '1250',
@@ -227,9 +251,10 @@ describe('invoice document', () => {
 
     it('resolves the language from the order, then the store default, then English', () => {
       expect(parseLocale('sr-Latn-RS,sr;q=0.9,en;q=0.8')).toBe('sr');
-      expect(parseLocale('de-DE,sq;q=0.7,en;q=0.9')).toBe('en');
+      expect(parseLocale('fr-FR,sq;q=0.7,en;q=0.9')).toBe('en');
+      expect(parseLocale('de-AT,de;q=0.9,en;q=0.8')).toBe('de');
       expect(parseLocale('sq')).toBe('sq');
-      expect(parseLocale('de, fr')).toBeNull();
+      expect(parseLocale('it, fr')).toBeNull();
       expect(parseLocale('')).toBeNull();
       expect(resolveLocale(null, 'sq')).toBe('sq');
       expect(resolveLocale('sr', 'sq')).toBe('sr');

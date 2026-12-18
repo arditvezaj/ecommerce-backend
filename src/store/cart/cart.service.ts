@@ -7,6 +7,7 @@ import {
 import { PrismaService } from '../../prisma/prisma.service';
 import { AddCartItemDto, CartQuoteQueryDto } from './dto/cart.dto';
 import { MAX_LINE_QUANTITY, PricingService } from './pricing.service';
+import { err } from '../../common/i18n/translate';
 
 @Injectable()
 export class CartService {
@@ -93,12 +94,12 @@ export class CartService {
       where: { id: dto.productId, status: 'ACTIVE' },
       include: { _count: { select: { variants: true } } },
     });
-    if (!product) throw new NotFoundException('Product not found.');
+    if (!product) throw new NotFoundException(err('product.notFound'));
     if (product.availability === 'UNAVAILABLE') {
-      throw new BadRequestException('This product is no longer available.');
+      throw new BadRequestException(err('cart.productUnavailable'));
     }
     if (product._count.variants > 0 && !dto.variantId) {
-      throw new BadRequestException('Please choose a product option.');
+      throw new BadRequestException(err('cart.chooseProductOption'));
     }
     if (dto.variantId) {
       const variant = await this.prisma.productVariant.findUnique({
@@ -106,9 +107,7 @@ export class CartService {
         select: { productId: true },
       });
       if (!variant || variant.productId !== product.id) {
-        throw new BadRequestException(
-          'The selected option does not belong to this product.',
-        );
+        throw new BadRequestException(err('cart.optionMismatch'));
       }
     }
     const variantId = dto.variantId ?? null;
@@ -121,7 +120,8 @@ export class CartService {
     );
     if (clamp) {
       const available = await this.availableStock(product.id, variantId);
-      if (available === 0) throw new BadRequestException('Out of stock.');
+      if (available === 0)
+        throw new BadRequestException(err('cart.outOfStock'));
       quantity = Math.min(quantity, available);
     } else {
       await this.ensureStock(product.id, variantId, quantity);
@@ -147,7 +147,9 @@ export class CartService {
     const available = await this.availableStock(productId, variantId);
     if (quantity > available) {
       throw new BadRequestException(
-        available === 0 ? 'Out of stock.' : `Only ${available} left in stock.`,
+        available === 0
+          ? err('cart.outOfStock')
+          : err('cart.onlyLeft', { count: available }),
       );
     }
   }
@@ -170,7 +172,7 @@ export class CartService {
     const item = await this.prisma.cartItem.findFirst({
       where: { id: itemId, customerId },
     });
-    if (!item) throw new NotFoundException('Cart item not found.');
+    if (!item) throw new NotFoundException(err('cart.itemNotFound'));
     return item;
   }
 }

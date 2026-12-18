@@ -8,6 +8,7 @@ import { AppService } from './app.service';
 import { AuthModule } from './auth/auth.module';
 import { BrandsModule } from './brands/brands.module';
 import { CategoriesModule } from './categories/categories.module';
+import { RequestLocaleMiddleware } from './common/i18n/request-locale';
 import { RequestIdMiddleware } from './common/middleware/request-id.middleware';
 import { RequestLoggerMiddleware } from './common/middleware/request-logger.middleware';
 import { CustomersModule } from './customers/customers.module';
@@ -78,6 +79,12 @@ import { UsersModule } from './users/users.module';
 })
 export class AppModule implements NestModule {
   configure(consumer: MiddlewareConsumer) {
-    consumer.apply(RequestIdMiddleware, RequestLoggerMiddleware).forRoutes('*');
+    consumer
+      .apply(
+        RequestIdMiddleware,
+        RequestLocaleMiddleware,
+        RequestLoggerMiddleware,
+      )
+      .forRoutes('*');
   }
 }

@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import type { Coupon, Prisma } from '@prisma/client';
+import { t } from '../../common/i18n/translate';
 import { roundMoney, toNumber } from '../../common/utils/number';
 import { PrismaService } from '../../prisma/prisma.service';
 import { freeShippingThreshold } from '../catalog/catalog.service';
@@ -68,16 +69,15 @@ export function couponRejection(
   subtotal: number,
   now = new Date(),
 ): string | null {
-  if (!coupon || !coupon.active) return 'This coupon code is not valid.';
-  if (coupon.startsAt && coupon.startsAt > now)
-    return 'This coupon is not active yet.';
-  if (coupon.endsAt && coupon.endsAt < now) return 'This coupon has expired.';
+  if (!coupon || !coupon.active) return t('coupon.invalid');
+  if (coupon.startsAt && coupon.startsAt > now) return t('coupon.notStarted');
+  if (coupon.endsAt && coupon.endsAt < now) return t('coupon.expired');
   if (coupon.usageLimit !== null && coupon.usageCount >= coupon.usageLimit) {
-    return 'This coupon has reached its usage limit.';
+    return t('coupon.usageLimit');
   }
   const minimum = toNumber(coupon.minimumOrderValue);
   if (minimum > 0 && subtotal < minimum) {
-    return `This coupon requires a minimum order of ${minimum.toFixed(2)}.`;
+    return t('coupon.minimumOrder', { minimum: minimum.toFixed(2) });
   }
   return null;
 }
@@ -136,7 +136,7 @@ export class PricingService {
       const record = await client.coupon.findUnique({ where: { code } });
       const rejection = couponRejection(record, subtotal);
       if (rejection || !record) {
-        couponError = rejection ?? 'This coupon code is not valid.';
+        couponError = rejection ?? t('coupon.invalid');
       } else {
         coupon = {
           id: record.id,
@@ -158,7 +158,7 @@ export class PricingService {
         where: { id: options.shippingMethodId, active: true },
       });
       if (!method) {
-        shippingError = 'The selected shipping method is not available.';
+        shippingError = t('shipping.unavailable');
       } else {
         const threshold = freeShippingThreshold(method.rules);
         const price = toNumber(method.baseRate);
@@ -216,12 +216,12 @@ export class PricingService {
 
     let unavailableReason: string | null = null;
     if (product.status !== 'ACTIVE' || product.availability === 'UNAVAILABLE')
-      unavailableReason = 'This product is no longer available.';
+      unavailableReason = t('cart.productUnavailable');
     else if (product._count?.variants > 0 && !variant)
-      unavailableReason = 'Please choose an option.';
-    else if (maxQuantity === 0) unavailableReason = 'Out of stock.';
+      unavailableReason = t('cart.chooseOption');
+    else if (maxQuantity === 0) unavailableReason = t('cart.outOfStock');
     else if (row.quantity > maxQuantity)
-      unavailableReason = `Only ${maxQuantity} left in stock.`;
+      unavailableReason = t('cart.onlyLeft', { count: maxQuantity });
 
     return {
       id: row.id,

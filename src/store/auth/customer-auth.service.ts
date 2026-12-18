@@ -17,6 +17,7 @@ import {
   UpdateCustomerProfileDto,
 } from './dto/customer-auth.dto';
 import { customerAccessSecret } from './customer-jwt.strategy';
+import { err } from '../../common/i18n/translate';
 
 export interface ClientContext {
   ip?: string;
@@ -47,7 +48,7 @@ export class CustomerAuthService {
     // are never claimed here: without email verification that would hand a
     // stranger someone else's order history.
     if (existing) {
-      throw new ConflictException('An account with this email already exists.');
+      throw new ConflictException(err('auth.emailTaken'));
     }
     const customer = await this.prisma.customer.create({
       data: {
@@ -72,12 +73,10 @@ export class CustomerAuthService {
       !customer?.passwordHash ||
       !(await argon2.verify(customer.passwordHash, password))
     ) {
-      throw new UnauthorizedException('Invalid email or password.');
+      throw new UnauthorizedException(err('auth.invalidCredentials'));
     }
     if (customer.status !== 'ACTIVE') {
-      throw new UnauthorizedException(
-        'The account is suspended or deactivated.',
-      );
+      throw new UnauthorizedException(err('auth.accountSuspended'));
     }
     const updated = await this.prisma.customer.update({
       where: { id: customer.id },
@@ -95,16 +94,16 @@ export class CustomerAuthService {
       where: { id },
     });
     if (!record || !(await argon2.verify(record.tokenHash, secret))) {
-      throw new UnauthorizedException('Invalid refresh token.');
+      throw new UnauthorizedException(err('auth.invalidRefreshToken'));
     }
     if (record.revokedAt) {
       // A rotated token was presented again: assume it leaked and end the
       // whole session family.
       await this.revokeFamily(record.familyId);
-      throw new UnauthorizedException('Refresh token reuse detected.');
+      throw new UnauthorizedException(err('auth.refreshTokenReuse'));
     }
     if (record.expiresAt <= new Date()) {
-      throw new UnauthorizedException('Refresh token expired.');
+      throw new UnauthorizedException(err('auth.refreshTokenExpired'));
     }
 
     // Claim the token atomically so two concurrent refreshes cannot both
@@ -115,14 +114,14 @@ export class CustomerAuthService {
     });
     if (claimed.count === 0) {
       await this.revokeFamily(record.familyId);
-      throw new UnauthorizedException('Refresh token reuse detected.');
+      throw new UnauthorizedException(err('auth.refreshTokenReuse'));
     }
 
     const customer = await this.prisma.customer.findUnique({
       where: { id: record.customerId },
     });
     if (!customer || customer.status !== 'ACTIVE') {
-      throw new UnauthorizedException('The account is not active.');
+      throw new UnauthorizedException(err('auth.accountInactive'));
     }
 
     const tokens = await this.issueTokens(
@@ -182,9 +181,7 @@ export class CustomerAuthService {
   ) {
     await this.verifyPassword(customerId, dto.currentPassword);
     if (dto.currentPassword === dto.newPassword) {
-      throw new BadRequestException(
-        'The new password must differ from the current one.',
-      );
+      throw new BadRequestException(err('auth.passwordUnchanged'));
     }
     const customer = await this.prisma.$transaction(async (tx) => {
       await tx.customerRefreshToken.updateMany({
@@ -244,7 +241,7 @@ export class CustomerAuthService {
       !customer.passwordHash ||
       !(await argon2.verify(customer.passwordHash, password))
     ) {
-      throw new UnauthorizedException('The password is incorrect.');
+      throw new UnauthorizedException(err('auth.passwordIncorrect'));
     }
   }
 
@@ -258,7 +255,7 @@ export class CustomerAuthService {
   private parseRefreshToken(token: string) {
     const [id, secret] = token.split('.');
     if (!isUuid(id) || !secret) {
-      throw new UnauthorizedException('Invalid refresh token.');
+      throw new UnauthorizedException(err('auth.invalidRefreshToken'));
     }
     return { id, secret };
   }

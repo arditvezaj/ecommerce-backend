@@ -150,7 +150,9 @@ describe('CheckoutService', () => {
     );
     expect(notifier.notify).toHaveBeenCalledWith(
       'cust-1',
-      expect.objectContaining({ title: 'Order received' }),
+      expect.objectContaining({
+        text: { key: 'orderReceived', params: { number: expect.any(String) } },
+      }),
     );
     expect(order).toMatchObject({
       status: 'pending',
@@ -184,7 +186,7 @@ describe('CheckoutService', () => {
 
   it('stores no language when Accept-Language has none we support', async () => {
     const { service, tx } = setup();
-    await service.checkout(customer, dto, { acceptLanguage: 'de-DE,fr;q=0.5' });
+    await service.checkout(customer, dto, { acceptLanguage: 'fr-FR,it;q=0.5' });
     expect(tx.order.create.mock.calls[0][0].data.locale).toBeNull();
   });
 

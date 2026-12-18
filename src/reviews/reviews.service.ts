@@ -11,6 +11,7 @@ import {
 } from '../common/utils/pagination';
 import { resolveOrderBy } from '../common/utils/sort';
 import { PrismaService } from '../prisma/prisma.service';
+import { err } from '../common/i18n/translate';
 
 const SORT_FIELDS = {
   productName: (direction: 'asc' | 'desc') => ({
@@ -61,7 +62,7 @@ export class ReviewsService {
       where: { id },
       include: { product: true },
     });
-    if (!review) throw new NotFoundException('Review not found.');
+    if (!review) throw new NotFoundException(err('review.notFound'));
     return this.present(review);
   }
 

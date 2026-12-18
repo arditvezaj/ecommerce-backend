@@ -17,6 +17,7 @@ import {
   UpdateCustomerDto,
   UpdateCustomerStatusDto,
 } from './dto/customer.dto';
+import { err } from '../common/i18n/translate';
 
 const SORT_FIELDS = {
   name: 'name',
@@ -89,7 +90,7 @@ export class CustomersService {
         },
       },
     });
-    if (!customer) throw new NotFoundException('Customer not found.');
+    if (!customer) throw new NotFoundException(err('customer.notFound'));
     const { addresses, orders, ...row } = customer;
     const spent = await this.totalSpent([id]);
     return {
@@ -189,7 +190,7 @@ export class CustomersService {
       where: { id },
       select: { id: true },
     });
-    if (!exists) throw new NotFoundException('Customer not found.');
+    if (!exists) throw new NotFoundException(err('customer.notFound'));
   }
 
   /** Sum of paid order totals per customer. */

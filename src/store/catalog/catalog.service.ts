@@ -16,6 +16,7 @@ import {
 import { StoreSettingsService } from '../common/store-settings.service';
 import { isUuid } from '../common/store.types';
 import { StoreProductQueryDto, StoreReviewQueryDto } from './dto/catalog.dto';
+import { err } from '../../common/i18n/translate';
 
 const PRODUCT_SORTS = {
   createdAt: 'createdAt',
@@ -171,7 +172,7 @@ export class CatalogService {
         ...this.categoryCount,
       },
     });
-    if (!category) throw new NotFoundException('Category not found.');
+    if (!category) throw new NotFoundException(err('category.notFound'));
     return {
       ...this.presentCategory(category),
       parent: category.parent,
@@ -193,7 +194,7 @@ export class CatalogService {
       where: { ...byIdOrSlug(idOrSlug), active: true },
       include: this.categoryCount,
     });
-    if (!brand) throw new NotFoundException('Brand not found.');
+    if (!brand) throw new NotFoundException(err('brand.notFound'));
     return this.presentBrand(brand);
   }
 
@@ -226,7 +227,7 @@ export class CatalogService {
       where: { ...byIdOrSlug(idOrSlug), status: 'ACTIVE' },
       include: STORE_PRODUCT_INCLUDE,
     });
-    if (!product) throw new NotFoundException('Product not found.');
+    if (!product) throw new NotFoundException(err('product.notFound'));
     const related = product.categoryId
       ? await this.prisma.product.findMany({
           where: {
@@ -302,7 +303,7 @@ export class CatalogService {
       where: { id: productId, status: 'ACTIVE' },
       select: { id: true, name: true },
     });
-    if (!product) throw new NotFoundException('Product not found.');
+    if (!product) throw new NotFoundException(err('product.notFound'));
     return product;
   }
 

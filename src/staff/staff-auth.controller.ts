@@ -8,6 +8,7 @@ import {
   Post,
   UseGuards,
 } from '@nestjs/common';
+import { err } from '../common/i18n/translate';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import { AuthService } from '../auth/auth.service';
@@ -17,11 +18,7 @@ import { RefreshDto } from '../auth/dto/refresh.dto';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import type { AuthenticatedUser } from '../common/types';
-import {
-  isPanelOnly,
-  PANEL_ONLY_MESSAGE,
-  StaffAppGuard,
-} from './staff-app.guard';
+import { isPanelOnly, StaffAppGuard } from './staff-app.guard';
 
 const AUTH_THROTTLE = { default: { limit: 10, ttl: 60_000 } };
 
@@ -79,7 +76,7 @@ export class StaffAuthController {
   >(result: T) {
     if (isPanelOnly(result.user.roleName)) {
       await this.auth.logout(result.tokens.refreshToken);
-      throw new ForbiddenException(PANEL_ONLY_MESSAGE);
+      throw new ForbiddenException(err('auth.panelOnly'));
     }
     return result;
   }

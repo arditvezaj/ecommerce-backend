@@ -4,6 +4,7 @@ import helmet from 'helmet';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { AppModule } from './app.module';
 import { HttpExceptionFilter } from './common/filters/http-exception.filter';
+import { localizedValidationException } from './common/i18n/validation';
 import { setupSwagger } from './swagger';
 
 async function bootstrap() {
@@ -28,6 +29,8 @@ async function bootstrap() {
       whitelist: true,
       transform: true,
       transformOptions: { enableImplicitConversion: true },
+      // Field errors in the language of Accept-Language (sq, en, de, sr).
+      exceptionFactory: localizedValidationException,
     }),
   );
   app.useGlobalFilters(new HttpExceptionFilter());
