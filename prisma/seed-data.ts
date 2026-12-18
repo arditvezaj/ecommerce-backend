@@ -30,7 +30,7 @@ export const STAFF = [
   { email: 'sofia.berg@example.test', name: 'Sofia Berg', role: 'Worker', phone: '+36 20 555 0116' },
   { email: 'peter.szabo@example.test', name: 'Péter Szabó', role: 'Worker', phone: '+36 70 555 0117', status: 'SUSPENDED' },
   { email: 'julia.meyer@example.test', name: 'Julia Meyer', role: 'Manager', phone: '+43 676 555 0118', status: 'DEACTIVATED' },
-  { email: 'intern@example.test', name: 'Support Intern', role: 'User' },
+  { email: 'intern@example.test', name: 'Support Intern', role: 'Intern' },
 ] as const;
 
 export const WAREHOUSES = [

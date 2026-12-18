@@ -48,13 +48,14 @@ export const WORKER_PERMISSIONS: PermissionMap = {
   notifications: { view: true, update: true },
 };
 
-export const CUSTOMER_USER_PERMISSIONS: PermissionMap = {
+/** Staff with no access yet; grant extra actions via per-user overrides. */
+export const INTERN_PERMISSIONS: PermissionMap = {
   profile: { view: true, update: true },
   notifications: { view: true, update: true },
 };
 
 export const ROLE_PERMISSION_MATRIX: Record<string, PermissionMap> = {
-  User: CUSTOMER_USER_PERMISSIONS,
+  Intern: INTERN_PERMISSIONS,
   Worker: WORKER_PERMISSIONS,
   Manager: MANAGER_PERMISSIONS,
   Administrator: ADMIN_PERMISSIONS,
