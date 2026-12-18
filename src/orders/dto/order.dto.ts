@@ -1,13 +1,16 @@
 import { Transform } from 'class-transformer';
 import {
   IsArray,
+  IsBoolean,
   IsIn,
   IsOptional,
   IsString,
   IsUUID,
   MaxLength,
+  MinLength,
 } from 'class-validator';
 import { Alias } from '../../common/decorators/alias.decorator';
+import { ToBoolean } from '../../common/decorators/to-boolean.decorator';
 import { PaginationQueryDto } from '../../common/dto/pagination-query.dto';
 
 export const ORDER_STATUSES = [
@@ -53,6 +56,19 @@ export class OrderQueryDto extends PaginationQueryDto {
   @IsOptional()
   @IsUUID()
   customerId?: string;
+
+  /** `true`: only orders with an open refund request (manager approvals). */
+  @IsOptional()
+  @ToBoolean()
+  @IsBoolean()
+  refundRequested?: boolean;
+}
+
+export class RefundRequestDto {
+  @IsString()
+  @MinLength(3)
+  @MaxLength(1000)
+  reason!: string;
 }
 
 export class UpdateOrderStatusDto {

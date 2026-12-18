@@ -77,12 +77,14 @@ const setup = (current: Record<string, unknown>) => {
   };
   const audit = { write: jest.fn().mockResolvedValue({}) };
   const notifier = { notify: jest.fn().mockResolvedValue({}) };
+  const staff = { notify: jest.fn().mockResolvedValue(undefined) };
   const service = new OrdersService(
     prisma as any,
     audit as any,
     notifier as any,
+    staff as any,
   );
-  return { service, tx, audit, notifier };
+  return { service, tx, audit, notifier, staff };
 };
 
 // Orders placed through storefront checkout carry this marker; only they
@@ -248,5 +250,67 @@ describe('OrdersService', () => {
     await expect(
       service.refund('order-1', {}, 'user-1', {}),
     ).rejects.toBeInstanceOf(ConflictException);
+  });
+
+  it('records a refund request and alerts the approvers', async () => {
+    const { service, tx, staff } = setup({ status: 'SHIPPED' });
+
+    const order = await service.requestRefund(
+      'order-1',
+      { reason: ' Item arrived damaged ' },
+      'worker-1',
+      {},
+    );
+
+    expect(tx.order.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ refundRequestedAt: null }),
+        data: expect.objectContaining({
+          refundRequestReason: 'Item arrived damaged',
+          refundRequestedById: 'worker-1',
+        }),
+      }),
+    );
+    expect(order.timeline[0].note).toBe(
+      'Refund requested: Item arrived damaged',
+    );
+    expect(staff.notify).toHaveBeenCalledWith(
+      expect.objectContaining({
+        audience: { module: 'orders', action: 'approve' },
+      }),
+    );
+  });
+
+  it('rejects a second refund request on the same order', async () => {
+    const { service, tx, staff } = setup({ status: 'PROCESSING' });
+    tx.order.updateMany.mockResolvedValue({ count: 0 });
+
+    await expect(
+      service.requestRefund('order-1', { reason: 'again' }, 'worker-1', {}),
+    ).rejects.toBeInstanceOf(ConflictException);
+    expect(staff.notify).not.toHaveBeenCalled();
+  });
+
+  it('rejects refund requests on cancelled orders', async () => {
+    const { service } = setup({ status: 'CANCELLED' });
+
+    await expect(
+      service.requestRefund('order-1', { reason: 'late' }, 'worker-1', {}),
+    ).rejects.toBeInstanceOf(ConflictException);
+  });
+
+  it('clears an open refund request when the refund is issued', async () => {
+    const { service, tx } = setup({ status: 'DELIVERED' });
+
+    await service.refund('order-1', {}, 'manager-1', {});
+
+    expect(tx.order.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          refundRequestedAt: null,
+          refundRequestReason: null,
+        }),
+      }),
+    );
   });
 });

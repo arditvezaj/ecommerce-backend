@@ -8,6 +8,10 @@ export interface PushMessage {
   data?: Record<string, unknown>;
 }
 
+type ExpoTickets = {
+  data?: Array<{ status: string; details?: { error?: string } }>;
+};
+
 const EXPO_PUSH_URL = 'https://exp.host/--/api/v2/push/send';
 const EXPO_TOKEN_PATTERN = /^(Exponent|Expo)PushToken\[.+\]$/;
 
@@ -30,45 +34,54 @@ export class PushService {
     return EXPO_TOKEN_PATTERN.test(token);
   }
 
+  private get enabled() {
+    return this.config.get<string>('EXPO_PUSH_ENABLED') === 'true';
+  }
+
   async sendToCustomer(customerId: string, message: PushMessage) {
-    if (this.config.get<string>('EXPO_PUSH_ENABLED') !== 'true') return;
-    const accessToken = this.config.get<string>('EXPO_ACCESS_TOKEN');
-    try {
-      // Inside the try: callers don't await this, so a database error here
+    if (!this.enabled) return;
+    await this.guard(async () => {
+      // Inside the guard: callers don't await this, so a database error here
       // would be an unhandled rejection and stop the process.
       const tokens = await this.prisma.devicePushToken.findMany({
         where: { customerId },
         select: { token: true },
       });
-      if (!tokens.length) return;
-
-      const response = await fetch(EXPO_PUSH_URL, {
-        method: 'POST',
-        headers: {
-          Accept: 'application/json',
-          'Content-Type': 'application/json',
-          ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
-        },
-        body: JSON.stringify(
-          tokens.map(({ token }) => ({
-            to: token,
-            sound: 'default',
-            title: message.title,
-            body: message.body,
-            data: message.data ?? {},
-          })),
-        ),
-      });
-      if (!response.ok) {
-        this.logger.warn(`Expo push failed with status ${response.status}.`);
-        return;
-      }
-      await this.pruneInvalidTokens(
+      const stale = await this.send(
         tokens.map(({ token }) => token),
-        (await response.json()) as {
-          data?: Array<{ status: string; details?: { error?: string } }>;
-        },
+        message,
       );
+      if (stale.length) {
+        await this.prisma.devicePushToken.deleteMany({
+          where: { token: { in: stale } },
+        });
+      }
+    });
+  }
+
+  /** Pushes to every staff-app device of the given staff members. */
+  async sendToStaff(userIds: string[], message: PushMessage) {
+    if (!this.enabled || !userIds.length) return;
+    await this.guard(async () => {
+      const tokens = await this.prisma.staffDevicePushToken.findMany({
+        where: { userId: { in: userIds } },
+        select: { token: true },
+      });
+      const stale = await this.send(
+        tokens.map(({ token }) => token),
+        message,
+      );
+      if (stale.length) {
+        await this.prisma.staffDevicePushToken.deleteMany({
+          where: { token: { in: stale } },
+        });
+      }
+    });
+  }
+
+  private async guard(work: () => Promise<void>) {
+    try {
+      await work();
     } catch (error) {
       this.logger.warn(
         `Expo push error: ${error instanceof Error ? error.message : String(error)}`,
@@ -76,12 +89,33 @@ export class PushService {
     }
   }
 
-  /** Removes tokens Expo reports as no longer registered. */
-  private async pruneInvalidTokens(
-    tokens: string[],
-    result: { data?: Array<{ status: string; details?: { error?: string } }> },
-  ) {
-    const stale = (result.data ?? [])
+  /** Sends one message to each token; returns tokens Expo says are gone. */
+  private async send(tokens: string[], message: PushMessage) {
+    if (!tokens.length) return [];
+    const accessToken = this.config.get<string>('EXPO_ACCESS_TOKEN');
+    const response = await fetch(EXPO_PUSH_URL, {
+      method: 'POST',
+      headers: {
+        Accept: 'application/json',
+        'Content-Type': 'application/json',
+        ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
+      },
+      body: JSON.stringify(
+        tokens.map((token) => ({
+          to: token,
+          sound: 'default',
+          title: message.title,
+          body: message.body,
+          data: message.data ?? {},
+        })),
+      ),
+    });
+    if (!response.ok) {
+      this.logger.warn(`Expo push failed with status ${response.status}.`);
+      return [];
+    }
+    const result = (await response.json()) as ExpoTickets;
+    return (result.data ?? [])
       .map((ticket, index) =>
         ticket.status === 'error' &&
         ticket.details?.error === 'DeviceNotRegistered'
@@ -89,10 +123,5 @@ export class PushService {
           : null,
       )
       .filter((token): token is string => Boolean(token));
-    if (stale.length) {
-      await this.prisma.devicePushToken.deleteMany({
-        where: { token: { in: stale } },
-      });
-    }
   }
 }

@@ -27,6 +27,7 @@ import { ReviewsModule } from './reviews/reviews.module';
 import { RolesModule } from './roles/roles.module';
 import { SettingsModule } from './settings/settings.module';
 import { ShippingMethodsModule } from './shipping-methods/shipping-methods.module';
+import { StaffModule } from './staff/staff.module';
 import { StoreModule } from './store/store.module';
 import { TaxesModule } from './taxes/taxes.module';
 import { UsersModule } from './users/users.module';
@@ -64,6 +65,7 @@ import { UsersModule } from './users/users.module';
     PaymentMethodsModule,
     MediaModule,
     StoreModule,
+    StaffModule,
   ],
   controllers: [AppController],
   providers: [

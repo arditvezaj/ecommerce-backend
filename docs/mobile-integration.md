@@ -130,7 +130,43 @@ or its status changes (processing, shipped, delivered, cancelled, refunded).
 The push `data` contains `{ module: 'orders', targetId: <orderId> }` for deep
 linking. Tokens Expo reports as unregistered are removed automatically.
 
+## Staff mode (managers, workers, interns)
+
+The same app has a separate staff mode, opened from Account → Staff mode. It
+keeps its own session (stored apart from the shopper's), so a staff member can
+be signed in as a customer at the same time. **Administrators are refused**:
+they use the web admin panel only.
+
+| Endpoint | Notes |
+| --- | --- |
+| `POST /staff/auth/login`, `/staff/auth/refresh`, `/staff/auth/logout`, `GET /staff/auth/me` | Staff accounts (`User`), same tokens as `/auth/*`. Login and refresh return 403 for the Administrator role. |
+| `POST /staff/devices`, `DELETE /staff/devices/:token` | Expo push token for staff alerts (`StaffDevicePushToken`, separate from customer tokens). |
+| `GET /staff/lookup?code=` | Scanned or typed code → `{ kind: 'order', order }` (by order number, needs `orders:view`) or `{ kind: 'product', product }` (by product or variant SKU, needs `products:view`). |
+| `GET /orders?statuses=pending&statuses=processing` | Fulfilment queue. `refundRequested=true` lists open refund requests (manager approvals). |
+| `PATCH /orders/:id/status`, `POST /orders/:id/cancel` | `orders:update` (workers, managers). |
+| `POST /orders/:id/refund-request` `{ reason }` | `orders:update`. Staff without refund rights ask a manager. The order gets `refundRequest: { requestedAt, reason, requestedById }`. |
+| `POST /orders/:id/refund` / `POST /orders/:id/refund-request/decline` | `orders:approve` (managers). A refund or cancel closes the request. |
+| `GET /notifications`, `PATCH /notifications/:id/read`, `POST /notifications/mark-all-read` | Staff alerts, shared with the web panel. |
+
+The staff screens are driven by `effectivePermissions` from login. What each role sees:
+
+- **Worker:** the queue, start packing / shipped / delivered, cancel, request a refund, scan, alerts.
+- **Manager:** everything a worker sees, plus the Approvals tab and direct refunds.
+- **Intern:** read-only orders, products and stock, scan, alerts. Per-user overrides can grant more.
+
+Staff alerts are stored as admin notifications and pushed to staff-app devices
+of active staff holding the matching permission. Push `data` is
+`{ scope: 'staff', module, targetId }`.
+
+- **New order** (at checkout): sent to `orders:update`.
+- **Low stock / out of stock** (at checkout, when a product first drops to its `lowStockThreshold` or below): sent to `inventory:update`.
+- **Refund request:** sent to `orders:approve`.
+
+Product barcodes are expected to encode the SKU; order labels the order number.
+
 ## Not included yet
+
+- Staff "payment failed" alerts: no payment gateway sets `paymentStatus: failed` yet. Call `StaffNotifierService.notify` from the gateway webhook when one is added.
 
 - Payment capture: orders are created with `paymentStatus: pending`. A payment provider (Stripe, etc.) plugs in at the marked extension point in `src/store/checkout/checkout.service.ts`.
 - Forgot-password and email verification. SMTP is now configured for order emails (`SMTP_*` in `.env`), so these can reuse `MailService`.

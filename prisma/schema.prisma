@@ -127,6 +127,7 @@ model User {
   activityHistory     UserActivity[]
   refreshTokens       RefreshToken[]
   uploadedMedia       MediaAsset[]
+  staffDevices        StaffDevicePushToken[]
   createdAt           DateTime                 @default(now())
   updatedAt           DateTime                 @updatedAt
 }
@@ -398,6 +399,21 @@ model DevicePushToken {
   updatedAt  DateTime @updatedAt
 }
 
+/// Expo push token of a staff member signed in to the staff mode of the
+/// mobile app. Kept apart from customer tokens so staff alerts never reach
+/// shoppers.
+model StaffDevicePushToken {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @db.Uuid
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  token     String   @unique
+  platform  String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([userId])
+}
+
 model Order {
   id                String               @id @default(uuid()) @db.Uuid
   number            String               @unique
@@ -421,12 +437,19 @@ model Order {
   /// Customer's language at checkout (sq, sr or en), from Accept-Language.
   /// Invoices and order emails use it; null falls back to the store default.
   locale            String?
+  /// Set when a staff member asks a manager to refund the order (staff
+  /// app); cleared when the refund is issued or the request is declined.
+  refundRequestedAt   DateTime?
+  refundRequestReason String?
+  refundRequestedById String?              @db.Uuid
   items             OrderItem[]
   timeline          OrderTimelineEvent[]
   invoice           Invoice?
   emailJobs         EmailJob[]
   createdAt         DateTime             @default(now())
   updatedAt         DateTime             @updatedAt
+
+  @@index([refundRequestedAt])
 }
 
 model OrderItem {

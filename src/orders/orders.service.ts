@@ -18,9 +18,11 @@ import { resolveOrderBy } from '../common/utils/sort';
 import { applyStockDelta } from '../inventory/stock-ledger';
 import { PrismaService } from '../prisma/prisma.service';
 import { CustomerNotifierService } from '../push/customer-notifier.service';
+import { StaffNotifierService } from '../push/staff-notifier.service';
 import {
   OrderActionDto,
   OrderQueryDto,
+  RefundRequestDto,
   UpdateOrderStatusDto,
 } from './dto/order.dto';
 import { ORDER_INCLUDE, presentOrder } from './order.presenter';
@@ -39,6 +41,12 @@ const SORT_FIELDS = {
 };
 
 const TERMINAL: OrderStatus[] = ['CANCELLED', 'REFUNDED'];
+
+const CLEAR_REFUND_REQUEST = {
+  refundRequestedAt: null,
+  refundRequestReason: null,
+  refundRequestedById: null,
+};
 
 const CUSTOMER_MESSAGES: Partial<
   Record<OrderStatus, (number: string) => { title: string; body: string }>
@@ -77,6 +85,7 @@ export class OrdersService {
     private readonly prisma: PrismaService,
     private readonly audit: AuditLogsService,
     @Optional() private readonly notifier?: CustomerNotifierService,
+    @Optional() private readonly staff?: StaffNotifierService,
   ) {}
 
   async list(query: OrderQueryDto) {
@@ -132,6 +141,7 @@ export class OrdersService {
         where: { id },
         data: {
           status,
+          ...(status === 'CANCELLED' ? CLEAR_REFUND_REQUEST : {}),
           fulfillmentStatus: status === 'DELIVERED' ? 'FULFILLED' : undefined,
           internalNotes: dto.internalNotes,
           timeline: {
@@ -199,6 +209,7 @@ export class OrdersService {
         data: {
           status: 'REFUNDED',
           paymentStatus: 'REFUNDED',
+          ...CLEAR_REFUND_REQUEST,
           internalNotes: dto.internalNotes,
           timeline: {
             create: {
@@ -230,6 +241,129 @@ export class OrdersService {
     });
 
     this.notifyCustomer(order, 'REFUNDED');
+    return presentOrder(order);
+  }
+
+  /**
+   * Staff without refund rights ask a manager to refund the order. The order
+   * keeps its status; managers see it in their approvals list and either
+   * refund it (`refund`) or decline the request.
+   */
+  async requestRefund(
+    id: string,
+    dto: RefundRequestDto,
+    actorId: string,
+    audit: AuditLogInput,
+  ) {
+    const current = await this.load(id);
+    if (TERMINAL.includes(current.status)) {
+      throw new ConflictException(
+        `Order is ${current.status.toLowerCase()} and cannot be refunded.`,
+      );
+    }
+    const reason = dto.reason.trim();
+    const order = await this.prisma.$transaction(async (tx) => {
+      const claimed = await tx.order.updateMany({
+        where: {
+          id,
+          refundRequestedAt: null,
+          status: { notIn: TERMINAL },
+        },
+        data: {
+          refundRequestedAt: new Date(),
+          refundRequestReason: reason,
+          refundRequestedById: actorId,
+        },
+      });
+      if (claimed.count === 0) {
+        throw new ConflictException(
+          'A refund was already requested for this order.',
+        );
+      }
+      const updated = await tx.order.update({
+        where: { id },
+        data: {
+          timeline: {
+            create: {
+              status: current.status,
+              note: `Refund requested: ${reason}`,
+              actorId,
+              metadata: { refundRequest: 'requested' },
+            },
+          },
+        },
+        include: ORDER_INCLUDE,
+      });
+      await this.audit.write(
+        {
+          ...audit,
+          action: 'update',
+          module: 'orders',
+          targetId: id,
+          targetLabel: updated.number,
+          metadata: { refundRequest: 'requested', reason },
+        },
+        tx,
+      );
+      return updated;
+    });
+
+    void this.staff?.notify({
+      title: 'Refund request',
+      body: `Order ${order.number}: ${reason}`,
+      module: 'orders',
+      targetId: order.id,
+      audience: { module: 'orders', action: 'approve' },
+      data: { refundRequest: true },
+    });
+    return presentOrder(order);
+  }
+
+  /** Closes an open refund request without refunding. */
+  async declineRefundRequest(
+    id: string,
+    dto: OrderActionDto,
+    actorId: string,
+    audit: AuditLogInput,
+  ) {
+    const current = await this.load(id);
+    const order = await this.prisma.$transaction(async (tx) => {
+      const claimed = await tx.order.updateMany({
+        where: { id, refundRequestedAt: { not: null } },
+        data: CLEAR_REFUND_REQUEST,
+      });
+      if (claimed.count === 0) {
+        throw new ConflictException('This order has no open refund request.');
+      }
+      const updated = await tx.order.update({
+        where: { id },
+        data: {
+          timeline: {
+            create: {
+              status: current.status,
+              note: dto.reason
+                ? `Refund request declined: ${dto.reason}`
+                : 'Refund request declined.',
+              actorId,
+              metadata: { refundRequest: 'declined' },
+            },
+          },
+        },
+        include: ORDER_INCLUDE,
+      });
+      await this.audit.write(
+        {
+          ...audit,
+          action: 'approve',
+          module: 'orders',
+          targetId: id,
+          targetLabel: updated.number,
+          metadata: { refundRequest: 'declined', reason: dto.reason },
+        },
+        tx,
+      );
+      return updated;
+    });
     return presentOrder(order);
   }
 
@@ -389,6 +523,12 @@ export class OrdersService {
       paymentStatus: query.paymentStatus?.toUpperCase() as any,
       fulfillmentStatus: query.fulfillmentStatus?.toUpperCase() as any,
       customerId: query.customerId,
+      refundRequestedAt:
+        query.refundRequested === true
+          ? { not: null }
+          : query.refundRequested === false
+            ? null
+            : undefined,
       OR: search
         ? [
             { number: search },

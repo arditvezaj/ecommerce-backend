@@ -48,8 +48,14 @@ export const WORKER_PERMISSIONS: PermissionMap = {
   notifications: { view: true, update: true },
 };
 
-/** Staff with no access yet; grant extra actions via per-user overrides. */
+/**
+ * Read-only staff: can look up orders, products and stock (staff app) but
+ * change nothing. Grant extra actions via per-user overrides.
+ */
 export const INTERN_PERMISSIONS: PermissionMap = {
+  orders: { view: true },
+  products: { view: true },
+  inventory: { view: true },
   profile: { view: true, update: true },
   notifications: { view: true, update: true },
 };

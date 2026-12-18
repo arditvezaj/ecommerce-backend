@@ -77,6 +77,13 @@ export const presentOrder = (order: any) => {
     shippingAddress,
     billingAddress,
     internalNotes: order.internalNotes ?? '',
+    refundRequest: order.refundRequestedAt
+      ? {
+          requestedAt: order.refundRequestedAt,
+          reason: order.refundRequestReason ?? '',
+          requestedById: order.refundRequestedById ?? null,
+        }
+      : null,
     items: (order.items ?? []).map((item: any) => ({
       ...item,
       productId: item.productId ?? '',

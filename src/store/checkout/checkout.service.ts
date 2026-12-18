@@ -1,4 +1,9 @@
-import { BadRequestException, Injectable, Logger } from '@nestjs/common';
+import {
+  BadRequestException,
+  Injectable,
+  Logger,
+  Optional,
+} from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { randomBytes } from 'crypto';
 import { AuditLogsService } from '../../audit-logs/audit-logs.service';
@@ -6,6 +11,7 @@ import { bestEffort } from '../../common/utils/best-effort';
 import { applyStockDelta } from '../../inventory/stock-ledger';
 import { PrismaService } from '../../prisma/prisma.service';
 import { CustomerNotifierService } from '../../push/customer-notifier.service';
+import { StaffNotifierService } from '../../push/staff-notifier.service';
 import { PricingService } from '../cart/pricing.service';
 import {
   presentStoreOrder,
@@ -45,6 +51,7 @@ export class CheckoutService {
     private readonly store: StoreSettingsService,
     private readonly invoices: InvoicesService,
     private readonly emails: OrderEmailService,
+    @Optional() private readonly staff?: StaffNotifierService,
   ) {}
 
   async checkout(
@@ -95,6 +102,10 @@ export class CheckoutService {
         module: 'orders',
         targetId: placed.id,
       }),
+    );
+    // Not awaited: staff alerts must not slow the customer's checkout.
+    void bestEffort(this.logger, `Staff alerts for ${placed.number}`, () =>
+      this.alertStaff(placed),
     );
 
     // Issued right after commit, outside the checkout transaction, so the
@@ -242,6 +253,52 @@ export class CheckoutService {
     // survives a crash right after checkout.
     await this.emails.enqueueOrderConfirmation(tx, order.id, customer.email);
     return order;
+  }
+
+  /**
+   * Tells fulfillment staff about the new order, and inventory staff about
+   * any product this order pushed to or below its low-stock threshold (only
+   * on the crossing, so each product alerts once per dip).
+   */
+  private async alertStaff(order: {
+    id: string;
+    number: string;
+    items: Array<{ productId: string | null; quantity: number }>;
+  }) {
+    if (!this.staff) return;
+    await this.staff.notify({
+      title: 'New order',
+      body: `Order ${order.number} (${order.items.length} item${order.items.length === 1 ? '' : 's'}) is waiting to be packed.`,
+      module: 'orders',
+      targetId: order.id,
+      audience: { module: 'orders', action: 'update' },
+    });
+
+    const sold = new Map<string, number>();
+    for (const item of order.items) {
+      if (!item.productId) continue;
+      sold.set(item.productId, (sold.get(item.productId) ?? 0) + item.quantity);
+    }
+    if (!sold.size) return;
+    const products = await this.prisma.product.findMany({
+      where: { id: { in: [...sold.keys()] }, trackInventory: true },
+      select: { id: true, name: true, stock: true, lowStockThreshold: true },
+    });
+    for (const product of products) {
+      const before = product.stock + (sold.get(product.id) ?? 0);
+      if (
+        product.stock <= product.lowStockThreshold &&
+        before > product.lowStockThreshold
+      ) {
+        await this.staff.notify({
+          title: product.stock <= 0 ? 'Out of stock' : 'Low stock',
+          body: `${product.name}: ${Math.max(product.stock, 0)} left.`,
+          module: 'inventory',
+          targetId: product.id,
+          audience: { module: 'inventory', action: 'update' },
+        });
+      }
+    }
   }
 
   private async resolveAddress(

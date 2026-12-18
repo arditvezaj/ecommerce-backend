@@ -19,6 +19,7 @@ import type { AuthenticatedUser, RequestWithContext } from '../common/types';
 import {
   OrderActionDto,
   OrderQueryDto,
+  RefundRequestDto,
   UpdateOrderStatusDto,
 } from './dto/order.dto';
 import { OrdersService } from './orders.service';
@@ -81,6 +82,37 @@ export class OrdersController {
     @Req() req: RequestWithContext,
   ) {
     return this.orders.refund(id, dto, user.id, {
+      actorId: user.id,
+      requestId: req.requestId,
+      ip: req.ip,
+    });
+  }
+
+  /** Staff without refund rights ask a manager to refund the order. */
+  @Post(':id/refund-request')
+  @RequirePermissions('orders', 'update')
+  requestRefund(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: RefundRequestDto,
+    @CurrentUser() user: AuthenticatedUser,
+    @Req() req: RequestWithContext,
+  ) {
+    return this.orders.requestRefund(id, dto, user.id, {
+      actorId: user.id,
+      requestId: req.requestId,
+      ip: req.ip,
+    });
+  }
+
+  @Post(':id/refund-request/decline')
+  @RequirePermissions('orders', 'approve')
+  declineRefundRequest(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: OrderActionDto,
+    @CurrentUser() user: AuthenticatedUser,
+    @Req() req: RequestWithContext,
+  ) {
+    return this.orders.declineRefundRequest(id, dto, user.id, {
       actorId: user.id,
       requestId: req.requestId,
       ip: req.ip,
