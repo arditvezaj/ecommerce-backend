@@ -7,7 +7,7 @@ jest.mock('../../inventory/stock-ledger', () => ({
   applyStockDelta: jest.fn(),
 }));
 
-const customer = { id: 'cust-1', email: 'c@example.test', name: 'Cee' };
+const customer = { id: 'cust-1', email: 'c@ag-market.com', name: 'Cee' };
 const dto = {
   shippingAddress: {
     name: 'Cee',
@@ -171,7 +171,7 @@ describe('CheckoutService', () => {
     expect(emails.enqueueOrderConfirmation).toHaveBeenCalledWith(
       tx,
       'order-1',
-      'c@example.test',
+      'c@ag-market.com',
     );
     expect(emails.kick).toHaveBeenCalledTimes(1);
     expect(invoices.issue).toHaveBeenCalledWith('order-1');

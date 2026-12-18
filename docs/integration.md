@@ -25,6 +25,7 @@ type ExportResponse = {
 
 Seeded users:
 
-- `admin@example.test` / `password123`
-- `manager@example.test` / `password123`
-- `worker@example.test` / `password123`
+- `admin@ag-market.com` / `password123`
+- `manager@ag-market.com` / `password123`
+- `worker@ag-market.com` / `password123`
+- `intern@ag-market.com` / `password123`

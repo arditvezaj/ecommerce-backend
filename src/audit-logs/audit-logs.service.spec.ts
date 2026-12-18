@@ -30,7 +30,7 @@ describe('AuditLogsService presentation', () => {
     const findMany = jest
       .fn()
       .mockResolvedValue([
-        { id: 'user-1', name: 'Admin User', email: 'admin@example.test' },
+        { id: 'user-1', name: 'Admin User', email: 'admin@ag-market.com' },
       ]);
     const service = new AuditLogsService({ user: { findMany } } as any);
 

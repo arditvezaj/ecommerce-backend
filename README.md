@@ -1,7 +1,7 @@
-# Ecommerce Admin Backend
+# AG Market Backend
 
-Production-oriented NestJS REST API for a Next.js ecommerce admin dashboard and a
-React Native (Expo) customer shopping app.
+Production-oriented NestJS REST API for the AG Market admin dashboard (Next.js) and
+the AG Market shopping app (React Native / Expo).
 
 - Admin API: `/auth`, `/products`, `/orders`, `/customers`, ... (staff users, permission-guarded)
 - Store API: `/store/*` (customer accounts, catalog, cart, checkout, orders, wishlist,
@@ -50,11 +50,12 @@ available at `/docs`, and raw JSON is available at `/docs-json`.
 
 Seeded accounts all use `password123`:
 
-- `admin@example.test`
-- `manager@example.test`
-- `worker@example.test`
+- `admin@ag-market.com` (Administrator)
+- `manager@ag-market.com` (Manager)
+- `worker@ag-market.com` (Worker)
+- `intern@ag-market.com` (Intern, read-only)
 
-Mobile (store) test customer: `customer@example.test` / `password123`.
+Mobile (store) test customer: `customer@ag-market.com` / `password123`.
 
 ## Frontend Integration
 

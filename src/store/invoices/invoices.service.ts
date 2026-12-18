@@ -91,7 +91,7 @@ export class InvoicesService {
         const shipName = (order.shippingAddress as Record<string, unknown>)
           ?.name;
         const seller: SellerSnapshot = {
-          name: settings?.storeName ?? 'Store',
+          name: settings?.storeName ?? 'AG Market',
           address: settings?.storeAddress ?? null,
           taxNumber: settings?.taxNumber ?? null,
           email: settings?.supportEmail ?? null,
@@ -116,7 +116,7 @@ export class InvoicesService {
             ),
             issuedAt: new Date(),
             locale: resolveLocale(order.locale, settings?.defaultLocale),
-            currency: settings?.currency ?? 'USD',
+            currency: settings?.currency ?? 'EUR',
             seller: seller as unknown as Prisma.InputJsonValue,
             buyer: buyer as unknown as Prisma.InputJsonValue,
           },

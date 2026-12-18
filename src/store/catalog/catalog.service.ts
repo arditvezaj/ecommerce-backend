@@ -56,10 +56,10 @@ export class CatalogService {
       }),
     ]);
     return {
-      storeName: settings?.storeName ?? 'Store',
+      storeName: settings?.storeName ?? 'AG Market',
       storeDescription: settings?.storeDescription ?? '',
       storeLogoUrl: settings?.storeLogoUrl ?? null,
-      currency: settings?.currency ?? 'USD',
+      currency: settings?.currency ?? 'EUR',
       supportEmail: settings?.supportEmail ?? null,
       shippingMethods: shippingMethods.map((method) => ({
         id: method.id,

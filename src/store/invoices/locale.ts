@@ -32,7 +32,7 @@ export function parseLocale(header?: string | null): StoreLocale | null {
   return null;
 }
 
-/** Order language, else the store default, else English. */
+/** Order language, else the store default, else Albanian. */
 export const resolveLocale = (
   ...candidates: Array<string | null | undefined>
 ): StoreLocale => {
@@ -40,7 +40,7 @@ export const resolveLocale = (
     const code = parseLocale(candidate);
     if (code) return code;
   }
-  return 'en';
+  return 'sq';
 };
 
 /** BCP 47 tag for Intl formatting; Serbian is pinned to Latin script. */

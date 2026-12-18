@@ -2,7 +2,7 @@ import { CustomersService } from './customers.service';
 
 const customer = {
   id: 'customer-1',
-  email: 'c@example.test',
+  email: 'c@ag-market.com',
   name: 'Casey',
   phone: null,
   avatarUrl: null,

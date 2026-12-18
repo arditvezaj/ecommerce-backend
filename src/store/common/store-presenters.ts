@@ -36,7 +36,7 @@ const optionString = (options: unknown, key: string) => {
 export function presentStoreProduct(
   product: any,
   rating: RatingSummary = EMPTY_RATING,
-  currency = 'USD',
+  currency = 'EUR',
 ) {
   const price = effectivePrice(product);
   const basePrice = toNumber(product.basePrice);

@@ -60,20 +60,22 @@ The Docker API service runs migrations and seed data automatically.
 
 All seeded users use `password123`.
 
-- `admin@example.test` (Administrator)
-- `manager@example.test` (Manager)
-- `worker@example.test` (Worker)
-- `customer@example.test` (mobile app customer with order history, wishlist and cart)
+- `admin@ag-market.com` (Administrator)
+- `manager@ag-market.com` (Manager)
+- `worker@ag-market.com` (Worker)
+- `intern@ag-market.com` (Intern, read-only)
+- `customer@ag-market.com` (mobile app customer with order history, wishlist and cart)
 
 ## Demo Data
 
-`pnpm db:seed` builds a demo company, **Northwind Outfitters**, from
-`prisma/seed-data.ts`:
+`pnpm db:seed` builds a demo company, **AG Market** (Prishtinë, prices in EUR), from
+`prisma/seed-data.ts`. All content (products, categories, customers, reviews,
+order timelines, notifications) is in Albanian, and every email uses `ag-market.com`:
 
 - 13 staff across all roles (including one suspended and one deactivated account)
 - 4 warehouses (one inactive), 6 parent categories with 18 subcategories, 11 brands
 - 49 products with size/color variants, photos, discounts, and edge cases (draft, archived, out of stock, low stock, untracked gift card)
-- 90 customers with addresses across HU, AT, DE, CZ and SK
+- 90 customers with addresses across Kosovo (XK), Albania (AL) and North Macedonia (MK)
 - About 480 orders over the last 150 days, covering every status, coupon usage, Black Friday and holiday peaks, and full timelines
 - A consistent stock ledger: product and variant stock equals the warehouse inventory, which equals the last stock movement
 - Reviews in every moderation state, wishlists, carts, push tokens, notifications, staff logins and an audit trail

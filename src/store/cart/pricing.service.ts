@@ -191,7 +191,7 @@ export class PricingService {
         taxTotal,
         shippingTotal,
         total: roundMoney(subtotal - discountTotal + taxTotal + shippingTotal),
-        currency: settings?.currency ?? 'USD',
+        currency: settings?.currency ?? 'EUR',
         coupon,
         ...(couponError ? { couponError } : {}),
         shippingMethod,

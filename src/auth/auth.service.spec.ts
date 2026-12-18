@@ -9,7 +9,7 @@ describe('AuthService', () => {
       user: {
         findUnique: jest.fn().mockResolvedValue({
           id: 'user-1',
-          email: 'worker@example.test',
+          email: 'worker@ag-market.com',
           passwordHash,
           status: 'SUSPENDED',
           role: { name: 'Worker' },
@@ -25,7 +25,7 @@ describe('AuthService', () => {
     );
 
     await expect(
-      service.login('worker@example.test', 'password123'),
+      service.login('worker@ag-market.com', 'password123'),
     ).rejects.toBeInstanceOf(UnauthorizedException);
   });
 });

@@ -50,13 +50,13 @@ const invoice = (locale = 'en', currency = 'EUR') => ({
   locale,
   currency,
   seller: {
-    name: 'Northwind Outfitters',
+    name: 'AG Market',
     address: 'Rruga Agim Ramadani 12\n10000 Prishtinë',
     taxNumber: '811234567',
-    email: 'support@example.test',
+    email: 'support@ag-market.com',
     timezone: 'Europe/Belgrade',
   },
-  buyer: { name: 'Đorđe Petrović', email: 'djordje@example.test' },
+  buyer: { name: 'Đorđe Petrović', email: 'djordje@ag-market.com' },
 });
 
 /** Intl separates amount and symbol with (narrow) no-break spaces. */
@@ -233,7 +233,7 @@ describe('invoice document', () => {
       expect(parseLocale('')).toBeNull();
       expect(resolveLocale(null, 'sq')).toBe('sq');
       expect(resolveLocale('sr', 'sq')).toBe('sr');
-      expect(resolveLocale(undefined, null)).toBe('en');
+      expect(resolveLocale(undefined, null)).toBe('sq');
     });
   });
 

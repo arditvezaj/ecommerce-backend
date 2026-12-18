@@ -19,7 +19,7 @@ machine's LAN IP, for example `EXPO_PUBLIC_API_URL=http://192.168.1.20:4000`.
 CORS does not apply to native requests. It only matters for Expo web, where
 the web origin must be listed in `CORS_ORIGIN`.
 
-Seeded test account: `customer@example.test` / `password123`.
+Seeded test account: `customer@ag-market.com` / `password123`.
 
 ## Auth
 

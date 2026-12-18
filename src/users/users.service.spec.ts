@@ -11,7 +11,7 @@ import { UsersService } from './users.service';
 
 const userRow = (overrides: Record<string, unknown> = {}) => ({
   id: 'user-1',
-  email: 'sam@example.test',
+  email: 'sam@ag-market.com',
   name: 'Sam',
   passwordHash: 'hash',
   status: 'ACTIVE',
@@ -66,7 +66,7 @@ describe('UsersService', () => {
     const { service, prisma } = setup();
 
     const created = await service.create(
-      { email: 'NEW@example.test', name: 'New', status: 'active' },
+      { email: 'NEW@ag-market.com', name: 'New', status: 'active' },
       {},
     );
 

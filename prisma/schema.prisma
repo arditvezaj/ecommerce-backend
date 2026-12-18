@@ -623,13 +623,13 @@ model AuditLog {
 model AppSettings {
   id                     String     @id @default(uuid()) @db.Uuid
   singleton              Boolean    @unique @default(true)
-  storeName              String     @default("Ecommerce Admin")
+  storeName              String     @default("AG Market")
   storeDescription       String?
   storeLogoUrl           String?
   storefrontUrl          String?
   orderApprovalThreshold Decimal    @default(0) @db.Decimal(12, 2)
   lowStockDigestEnabled  Boolean    @default(false)
-  currency               String     @default("USD")
+  currency               String     @default("EUR")
   timezone               String     @default("UTC")
   supportEmail           String?
   /// Seller address printed on invoices (multi-line text).
@@ -637,7 +637,7 @@ model AppSettings {
   /// Tax / business registration number printed on invoices.
   taxNumber              String?
   /// Language for invoices and emails when an order has none: sq, sr or en.
-  defaultLocale          String     @default("en")
+  defaultLocale          String     @default("sq")
   defaultWarehouseId     String?    @db.Uuid
   defaultWarehouse       Warehouse? @relation(fields: [defaultWarehouseId], references: [id])
   metadata               Json       @default("{}")

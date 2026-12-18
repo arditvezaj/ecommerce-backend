@@ -4,7 +4,7 @@ import { InventoryService } from './inventory.service';
 
 const worker = {
   id: 'user-1',
-  email: 'worker@example.test',
+  email: 'worker@ag-market.com',
   roleId: 'role-1',
   roleName: 'Worker',
   permissions: {},

@@ -133,7 +133,7 @@ const setup = (opts: { configured?: boolean } = {}) => {
   };
   const config = {
     get: jest.fn(
-      (key: string) => ({ MAIL_FROM: 'Store <orders@shop.test>' })[key],
+      (key: string) => ({ MAIL_FROM: 'AG Market <orders@ag-market.com>' })[key],
     ),
   };
   const make = () =>
@@ -163,7 +163,7 @@ describe('OrderEmailService', () => {
     await service.enqueueOrderConfirmation(
       tx as any,
       'order-1',
-      'ana@example.test',
+      'ana@ag-market.com',
     );
 
     await expect(service.drain()).resolves.toBe(1);
@@ -172,9 +172,9 @@ describe('OrderEmailService', () => {
     expect(mail.send).toHaveBeenCalledTimes(1);
     const message = mail.send.mock.calls[0][0];
     expect(message).toMatchObject({
-      to: 'ana@example.test',
+      to: 'ana@ag-market.com',
       subject: 'Porosia juaj ORD-1 u pranua',
-      messageId: '<order-confirmation.order-1@shop.test>',
+      messageId: '<order-confirmation.order-1@ag-market.com>',
       attachments: [
         {
           filename: 'invoice-INV-000001.pdf',

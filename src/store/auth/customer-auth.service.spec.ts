@@ -30,7 +30,7 @@ const setup = () => {
 
 const activeCustomer = {
   id: 'cust-1',
-  email: 'c@example.test',
+  email: 'c@ag-market.com',
   name: 'Cee',
   status: 'ACTIVE',
   passwordHash: 'x',
@@ -44,12 +44,12 @@ describe('CustomerAuthService', () => {
     await expect(
       service.register({
         name: 'A',
-        email: 'C@Example.test',
+        email: 'C@AG-Market.com',
         password: 'password123',
       }),
     ).rejects.toBeInstanceOf(ConflictException);
     expect(prisma.customer.findUnique).toHaveBeenCalledWith({
-      where: { email: 'c@example.test' },
+      where: { email: 'c@ag-market.com' },
       select: { id: true },
     });
     expect(prisma.customer.create).not.toHaveBeenCalled();
@@ -61,7 +61,7 @@ describe('CustomerAuthService', () => {
     prisma.customer.create.mockResolvedValue(activeCustomer);
     const result = await service.register({
       name: 'Cee',
-      email: 'c@example.test',
+      email: 'c@ag-market.com',
       password: 'password123',
     });
     expect(result.customer).not.toHaveProperty('passwordHash');
@@ -161,7 +161,7 @@ describe('CustomerAuthService', () => {
       passwordHash: null,
     });
     await expect(
-      service.login('c@example.test', 'password123'),
+      service.login('c@ag-market.com', 'password123'),
     ).rejects.toBeInstanceOf(UnauthorizedException);
   });
 });
