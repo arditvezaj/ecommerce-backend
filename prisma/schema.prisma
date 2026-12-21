@@ -100,6 +100,11 @@ enum CustomerStatus {
   DEACTIVATED
 }
 
+enum CustomerAuthCodePurpose {
+  PASSWORD_RESET
+  EMAIL_VERIFICATION
+}
+
 model Role {
   id          String   @id @default(uuid()) @db.Uuid
   name        String   @unique
@@ -308,23 +313,29 @@ model StockMovement {
 }
 
 model Customer {
-  id            String                 @id @default(uuid()) @db.Uuid
-  email         String                 @unique
-  name          String
-  phone         String?
-  avatarUrl     String?
-  passwordHash  String?
-  status        CustomerStatus         @default(ACTIVE)
-  lastLoginAt   DateTime?
-  orders        Order[]
-  addresses     CustomerAddress[]
-  cartItems     CartItem[]
-  wishlistItems WishlistItem[]
-  refreshTokens CustomerRefreshToken[]
-  pushTokens    DevicePushToken[]
-  reviews       Review[]
-  createdAt     DateTime               @default(now())
-  updatedAt     DateTime               @updatedAt
+  id               String                 @id @default(uuid()) @db.Uuid
+  email            String                 @unique
+  name             String
+  phone            String?
+  avatarUrl        String?
+  passwordHash     String?
+  status           CustomerStatus         @default(ACTIVE)
+  lastLoginAt      DateTime?
+  /// Set once the customer proves they own the address (verification code or
+  /// link, or a password reset). Guest orders are attached only after that.
+  emailVerifiedAt  DateTime?
+  /// Stripe Customer used by the mobile Payment Sheet (saved cards).
+  stripeCustomerId String?                @unique
+  authCodes        CustomerAuthCode[]
+  orders           Order[]
+  addresses        CustomerAddress[]
+  cartItems        CartItem[]
+  wishlistItems    WishlistItem[]
+  refreshTokens    CustomerRefreshToken[]
+  pushTokens       DevicePushToken[]
+  reviews          Review[]
+  createdAt        DateTime               @default(now())
+  updatedAt        DateTime               @updatedAt
 }
 
 model CustomerRefreshToken {
@@ -341,6 +352,30 @@ model CustomerRefreshToken {
   createdAt         DateTime  @default(now())
 
   @@index([customerId])
+}
+
+/// One-time secret emailed to a customer: a 6-digit code to type and a long
+/// token for a one-tap deep link. Only hashes are stored. A new code for the
+/// same purpose revokes older ones; each is single use and expires.
+model CustomerAuthCode {
+  id         String                  @id @default(uuid()) @db.Uuid
+  customerId String                  @db.Uuid
+  customer   Customer                @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  purpose    CustomerAuthCodePurpose
+  /// The address the code was sent to; it proves ownership of this one only.
+  email      String
+  /// HMAC-SHA256 of the 6-digit code, keyed with a server secret and the row id.
+  codeHash   String
+  /// SHA-256 of the link token, for lookup.
+  tokenHash  String                  @unique
+  /// Wrong codes typed so far; the code stops working at the limit (the link keeps working).
+  attempts   Int                     @default(0)
+  expiresAt  DateTime
+  usedAt     DateTime?
+  revokedAt  DateTime?
+  createdAt  DateTime                @default(now())
+
+  @@index([customerId, purpose])
 }
 
 model CustomerAddress {
@@ -419,41 +454,68 @@ model StaffDevicePushToken {
 }
 
 model Order {
-  id                  String               @id @default(uuid()) @db.Uuid
-  number              String               @unique
-  customerId          String?              @db.Uuid
-  customer            Customer?            @relation(fields: [customerId], references: [id])
-  status              OrderStatus          @default(PENDING)
-  paymentStatus       PaymentStatus        @default(PENDING)
-  fulfillmentStatus   FulfillmentStatus    @default(UNFULFILLED)
-  subtotal            Decimal              @db.Decimal(12, 2)
-  discountTotal       Decimal              @default(0) @db.Decimal(12, 2)
-  taxTotal            Decimal              @default(0) @db.Decimal(12, 2)
-  shippingTotal       Decimal              @default(0) @db.Decimal(12, 2)
-  grandTotal          Decimal              @db.Decimal(12, 2)
-  shippingAddress     Json                 @default("{}")
-  billingAddress      Json                 @default("{}")
-  internalNotes       String?
-  customerNote        String?
-  couponCode          String?
-  shippingMethodId    String?              @db.Uuid
-  paymentMethodId     String?              @db.Uuid
+  id                   String               @id @default(uuid()) @db.Uuid
+  number               String               @unique
+  customerId           String?              @db.Uuid
+  customer             Customer?            @relation(fields: [customerId], references: [id])
+  status               OrderStatus          @default(PENDING)
+  paymentStatus        PaymentStatus        @default(PENDING)
+  fulfillmentStatus    FulfillmentStatus    @default(UNFULFILLED)
+  subtotal             Decimal              @db.Decimal(12, 2)
+  discountTotal        Decimal              @default(0) @db.Decimal(12, 2)
+  taxTotal             Decimal              @default(0) @db.Decimal(12, 2)
+  shippingTotal        Decimal              @default(0) @db.Decimal(12, 2)
+  grandTotal           Decimal              @db.Decimal(12, 2)
+  shippingAddress      Json                 @default("{}")
+  billingAddress       Json                 @default("{}")
+  internalNotes        String?
+  customerNote         String?
+  couponCode           String?
+  shippingMethodId     String?              @db.Uuid
+  paymentMethodId      String?              @db.Uuid
   /// Customer's language at checkout (sq, en, de or sr), from Accept-Language.
   /// Invoices and order emails use it; null falls back to the store default.
-  locale              String?
+  locale               String?
   /// Set when a staff member asks a manager to refund the order (staff
   /// app); cleared when the refund is issued or the request is declined.
-  refundRequestedAt   DateTime?
-  refundRequestReason String?
-  refundRequestedById String?              @db.Uuid
-  items               OrderItem[]
-  timeline            OrderTimelineEvent[]
-  invoice             Invoice?
-  emailJobs           EmailJob[]
-  createdAt           DateTime             @default(now())
-  updatedAt           DateTime             @updatedAt
+  refundRequestedAt    DateTime?
+  refundRequestReason  String?
+  refundRequestedById  String?              @db.Uuid
+  /// Guest checkout: no customerId; these hold the buyer's contact. guestEmail
+  /// is lowercased. The order is attached to the account with the same email
+  /// once that account's email is verified (sign-in, verification, reset).
+  guestEmail           String?
+  guestName            String?
+  guestPhone           String?
+  /// SHA-256 of the guest's order access token (/store/guest-orders/:id?token=).
+  guestAccessTokenHash String?              @unique
+  /// "stripe" when the order is paid online through Stripe; null for offline methods.
+  paymentProvider      String?
+  /// The order's current Stripe PaymentIntent.
+  paymentIntentId      String?              @unique
+  paidAt               DateTime?
+  paymentFailureReason String?
+  /// Online orders still unpaid at this time are cancelled and their stock released.
+  paymentDueAt         DateTime?
+  items                OrderItem[]
+  timeline             OrderTimelineEvent[]
+  invoice              Invoice?
+  emailJobs            EmailJob[]
+  createdAt            DateTime             @default(now())
+  updatedAt            DateTime             @updatedAt
 
   @@index([refundRequestedAt])
+  @@index([guestEmail])
+  @@index([paymentProvider, paymentStatus, paymentDueAt])
+}
+
+/// Payment provider webhook events already applied, so a redelivered event is a no-op.
+model PaymentWebhookEvent {
+  /// The provider's event id (Stripe evt_...).
+  id        String   @id
+  provider  String
+  type      String
+  createdAt DateTime @default(now())
 }
 
 model OrderItem {

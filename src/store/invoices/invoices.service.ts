@@ -82,6 +82,8 @@ export class InvoicesService {
             id: true,
             locale: true,
             shippingAddress: true,
+            guestName: true,
+            guestEmail: true,
             customer: { select: { name: true, email: true } },
           },
         });
@@ -102,8 +104,9 @@ export class InvoicesService {
         const buyer: BuyerSnapshot = {
           name:
             order.customer?.name ??
+            order.guestName ??
             (typeof shipName === 'string' ? shipName : ''),
-          email: order.customer?.email ?? null,
+          email: order.customer?.email ?? order.guestEmail ?? null,
         };
         // Taken last, so the counter row is locked for as short as possible.
         const sequence = await nextSequenceValue(tx, INVOICE_SEQUENCE);
@@ -181,6 +184,28 @@ export class InvoicesService {
     return this.render(orderId);
   }
 
+  /**
+   * The PDF of an invoice that was already issued, for staff. Never issues
+   * one: orders without an invoice (created outside the app) answer 404, so
+   * a download from the dashboard cannot hand out a new invoice number.
+   */
+  async renderIssued(orderId: string): Promise<RenderedInvoice> {
+    const invoice = await this.prisma.invoice.findUnique({
+      where: { orderId },
+      select: { id: true },
+    });
+    if (!invoice) {
+      const order = await this.prisma.order.findUnique({
+        where: { id: orderId },
+        select: { id: true },
+      });
+      throw new NotFoundException(
+        err(order ? 'invoice.notIssued' : 'order.notFound'),
+      );
+    }
+    return this.render(orderId);
+  }
+
   /** A short-lived link that downloads the invoice without the Bearer header. */
   async signedLink(customerId: string, orderId: string) {
     const owned = await this.prisma.order.findFirst({
@@ -188,13 +213,22 @@ export class InvoicesService {
       select: { id: true },
     });
     if (!owned) throw new NotFoundException(err('order.notFound'));
-    const token = await this.jwt.signAsync(
-      { sub: orderId, cid: customerId, typ: LINK_TYPE },
-      {
-        secret: customerAccessSecret(this.config),
-        expiresIn: INVOICE_LINK_TTL_SECONDS,
-      },
-    );
+    return this.linkFor({ sub: orderId, cid: customerId, typ: LINK_TYPE });
+  }
+
+  /**
+   * The same short-lived link for a guest order. The caller has already
+   * checked the guest's order access token (StoreOrdersService.assertGuestAccess).
+   */
+  async signedGuestLink(orderId: string) {
+    return this.linkFor({ sub: orderId, guest: true, typ: LINK_TYPE });
+  }
+
+  private async linkFor(payload: Record<string, unknown>) {
+    const token = await this.jwt.signAsync(payload, {
+      secret: customerAccessSecret(this.config),
+      expiresIn: INVOICE_LINK_TTL_SECONDS,
+    });
     const base = (
       this.config.get<string>('PUBLIC_BASE_URL') ?? 'http://localhost:3000'
     ).replace(/\/$/, '');
@@ -208,7 +242,7 @@ export class InvoicesService {
 
   /** Resolves a signed link; any invalid or expired token is a 404. */
   async renderFromToken(token: string | undefined) {
-    let payload: { sub?: string; cid?: string; typ?: string };
+    let payload: { sub?: string; cid?: string; typ?: string; guest?: boolean };
     try {
       payload = await this.jwt.verifyAsync(token ?? '', {
         secret: customerAccessSecret(this.config),
@@ -216,11 +250,11 @@ export class InvoicesService {
     } catch {
       throw new NotFoundException(err('invoice.linkInvalid'));
     }
-    if (
-      payload.typ !== LINK_TYPE ||
-      !isUuid(payload.sub) ||
-      !isUuid(payload.cid)
-    ) {
+    if (payload.typ !== LINK_TYPE || !isUuid(payload.sub)) {
+      throw new NotFoundException(err('invoice.linkInvalid'));
+    }
+    if (payload.guest === true) return this.render(payload.sub);
+    if (!isUuid(payload.cid)) {
       throw new NotFoundException(err('invoice.linkInvalid'));
     }
     return this.renderForCustomer(payload.cid, payload.sub);

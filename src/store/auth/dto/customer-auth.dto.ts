@@ -70,6 +70,51 @@ export class ChangeCustomerPasswordDto {
   newPassword!: string;
 }
 
+export class ForgotPasswordDto {
+  @IsEmail()
+  email!: string;
+}
+
+/**
+ * Either `email` + `code` (typed from the email) or `token` (from the deep
+ * link), plus the new password.
+ */
+export class ResetPasswordDto {
+  @IsOptional()
+  @IsEmail()
+  email?: string;
+
+  /** The 6-digit code from the email. */
+  @IsOptional()
+  @IsString()
+  @MaxLength(12)
+  code?: string;
+
+  /** The token from agmarket://reset-password?token=… */
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  token?: string;
+
+  @IsString()
+  @MinLength(8)
+  @MaxLength(128)
+  newPassword!: string;
+}
+
+/** Either `code` (needs the Bearer token) or `token` (from the deep link, no auth). */
+export class VerifyEmailDto {
+  @IsOptional()
+  @IsString()
+  @MaxLength(12)
+  code?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  token?: string;
+}
+
 export class DeleteCustomerAccountDto {
   @IsString()
   @MinLength(1)

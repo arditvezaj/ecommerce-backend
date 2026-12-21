@@ -1,18 +1,27 @@
 import {
   BadRequestException,
+  ForbiddenException,
   Injectable,
   Logger,
   Optional,
 } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { Prisma } from '@prisma/client';
 import { randomBytes } from 'crypto';
 import { AuditLogsService } from '../../audit-logs/audit-logs.service';
 import { bestEffort } from '../../common/utils/best-effort';
 import { applyStockDelta } from '../../inventory/stock-ledger';
+import {
+  isOnlineProvider,
+  OrderPaymentsService,
+  STRIPE_PROVIDER,
+  type PaymentSheetParams,
+} from '../../payments/order-payments.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { CustomerNotifierService } from '../../push/customer-notifier.service';
 import { StaffNotifierService } from '../../push/staff-notifier.service';
-import { PricingService } from '../cart/pricing.service';
+import { sha256 } from '../auth/customer-auth-codes.service';
+import { PricingService, type QuoteItemInput } from '../cart/pricing.service';
 import {
   presentStoreOrder,
   STORE_ORDER_INCLUDE,
@@ -21,9 +30,13 @@ import { StoreSettingsService } from '../common/store-settings.service';
 import type { AuthenticatedCustomer } from '../common/store.types';
 import { InvoicesService } from '../invoices/invoices.service';
 import { parseLocale } from '../../common/i18n/locale';
-import { invalid, t } from '../../common/i18n/translate';
+import { err, invalid, t } from '../../common/i18n/translate';
 import { OrderEmailService } from '../invoices/order-email.service';
-import { CheckoutAddressDto, CheckoutDto } from './dto/checkout.dto';
+import {
+  CheckoutAddressDto,
+  CheckoutDto,
+  GuestCheckoutDto,
+} from './dto/checkout.dto';
 
 const MAX_ATTEMPTS = 3;
 
@@ -35,10 +48,48 @@ export const generateOrderNumber = (now = new Date()) =>
     .padStart(6, '0')
     .slice(-6)}`;
 
+/** Long random secret that lets a guest open their one order. */
+export const generateGuestAccessToken = () =>
+  randomBytes(32).toString('base64url');
+
 const isRetryable = (error: unknown) =>
   error instanceof Prisma.PrismaClientKnownRequestError &&
   // P2034: serialization conflict; P2002: order number collision.
   (error.code === 'P2034' || error.code === 'P2002');
+
+export interface GuestBuyer {
+  email: string;
+  name: string;
+  phone?: string;
+  items: QuoteItemInput[];
+}
+
+/** Who is buying: a signed-in customer (their server cart) or a guest (lines sent along). */
+export type Buyer =
+  | { kind: 'customer'; customer: AuthenticatedCustomer }
+  | { kind: 'guest'; guest: GuestBuyer };
+
+/** The checkout fields both kinds of buyer share. */
+type CheckoutInput = Pick<
+  CheckoutDto,
+  | 'addressId'
+  | 'shippingAddress'
+  | 'billingAddress'
+  | 'shippingMethodId'
+  | 'paymentMethodId'
+  | 'couponCode'
+  | 'note'
+>;
+
+export interface CheckoutContext {
+  requestId?: string;
+  ip?: string;
+  /** Accept-Language of the checkout request: the order's language. */
+  acceptLanguage?: string;
+}
+
+const buyerEmail = (buyer: Buyer) =>
+  buyer.kind === 'customer' ? buyer.customer.email : buyer.guest.email;
 
 @Injectable()
 export class CheckoutService {
@@ -53,24 +104,60 @@ export class CheckoutService {
     private readonly invoices: InvoicesService,
     private readonly emails: OrderEmailService,
     @Optional() private readonly staff?: StaffNotifierService,
+    @Optional() private readonly payments?: OrderPaymentsService,
+    @Optional() private readonly config?: ConfigService,
   ) {}
 
+  /** Signed-in checkout of the customer's server cart. */
   async checkout(
     customer: AuthenticatedCustomer,
     dto: CheckoutDto,
-    context: {
-      requestId?: string;
-      ip?: string;
-      /** Accept-Language of the checkout request: the order's language. */
-      acceptLanguage?: string;
-    } = {},
+    context: CheckoutContext = {},
+  ) {
+    // Off by default: unverified customers can shop (see docs).
+    if (
+      this.config?.get<string>('CHECKOUT_REQUIRES_VERIFIED_EMAIL') === 'true' &&
+      customer.emailVerified === false
+    ) {
+      throw new ForbiddenException(err('auth.emailNotVerified'));
+    }
+    return this.placeOrder({ kind: 'customer', customer }, dto, context);
+  }
+
+  /**
+   * Guest checkout: the lines come with the request. The response carries an
+   * `accessToken` that opens this one order (/store/guest-orders/:id?token=).
+   */
+  async checkoutGuest(dto: GuestCheckoutDto, context: CheckoutContext = {}) {
+    const guest: GuestBuyer = {
+      email: dto.email.toLowerCase().trim(),
+      name: dto.name.trim(),
+      phone: dto.phone?.trim() || undefined,
+      items: dto.items,
+    };
+    return this.placeOrder({ kind: 'guest', guest }, dto, context);
+  }
+
+  private async placeOrder(
+    buyer: Buyer,
+    dto: CheckoutInput,
+    context: CheckoutContext,
   ) {
     const locale = parseLocale(context.acceptLanguage);
+    const accessToken =
+      buyer.kind === 'guest' ? generateGuestAccessToken() : undefined;
     let order: Awaited<ReturnType<CheckoutService['place']>> | undefined;
     for (let attempt = 1; ; attempt++) {
       try {
         order = await this.prisma.$transaction(
-          (tx) => this.place(tx, customer, dto, locale),
+          (tx) =>
+            this.place(
+              tx,
+              buyer,
+              dto,
+              locale,
+              accessToken && sha256(accessToken),
+            ),
           {
             isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
             timeout: 15_000,
@@ -91,18 +178,23 @@ export class CheckoutService {
         module: 'orders',
         targetId: placed.id,
         targetLabel: placed.number,
-        metadata: { source: 'store', customerId: customer.id },
+        metadata:
+          buyer.kind === 'customer'
+            ? { source: 'store', customerId: buyer.customer.id }
+            : { source: 'store', guest: true },
         requestId: context.requestId,
         ip: context.ip,
       }),
     );
-    await bestEffort(this.logger, `Notification for ${placed.number}`, () =>
-      this.notifier.notify(customer.id, {
-        text: { key: 'orderReceived', params: { number: placed.number } },
-        module: 'orders',
-        targetId: placed.id,
-      }),
-    );
+    if (buyer.kind === 'customer') {
+      await bestEffort(this.logger, `Notification for ${placed.number}`, () =>
+        this.notifier.notify(buyer.customer.id, {
+          text: { key: 'orderReceived', params: { number: placed.number } },
+          module: 'orders',
+          targetId: placed.id,
+        }),
+      );
+    }
     // Not awaited: staff alerts must not slow the customer's checkout.
     void bestEffort(this.logger, `Staff alerts for ${placed.number}`, () =>
       this.alertStaff(placed),
@@ -119,43 +211,70 @@ export class CheckoutService {
         `Invoice issue failed for order ${order.number}: ${error instanceof Error ? error.message : String(error)}`,
       );
     }
+
+    // Online payment: the PaymentIntent is created after commit, so Stripe
+    // latency never holds the checkout transaction. If Stripe is down the
+    // order stays pending with `payment: null`; the app retries with
+    // POST /store/orders/:id/payment (or the guest equivalent).
+    let payment: PaymentSheetParams | null = null;
+    if (order.paymentProvider === STRIPE_PROVIDER && this.payments) {
+      try {
+        payment = await this.payments.startPayment(order.id);
+      } catch (error) {
+        this.logger.error(
+          `Payment start failed for order ${order.number}: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
+    }
     // The confirmation email was queued with the order; send it in the background.
     this.emails.kick();
 
-    return presentStoreOrder(
-      { ...order, invoice },
-      await this.store.methodNames([order]),
-    );
+    return {
+      ...presentStoreOrder(
+        { ...order, invoice },
+        await this.store.methodNames([order]),
+      ),
+      payment,
+      ...(accessToken ? { accessToken } : {}),
+    };
   }
 
   private async place(
     tx: Prisma.TransactionClient,
-    customer: AuthenticatedCustomer,
-    dto: CheckoutDto,
+    buyer: Buyer,
+    dto: CheckoutInput,
     locale: string | null = null,
+    guestAccessTokenHash?: string,
   ) {
     const issues: string[] = [];
-    const shippingAddress = await this.resolveAddress(tx, customer.id, dto);
+    const shippingAddress = await this.resolveAddress(tx, buyer, dto);
     if (!shippingAddress)
       issues.push('A shipping address or saved addressId is required.');
 
     const paymentMethod = await tx.paymentMethod.findFirst({
       where: { id: dto.paymentMethodId, active: true },
-      select: { id: true },
+      select: { id: true, provider: true },
     });
     if (!paymentMethod)
       issues.push('The selected payment method is not available.');
 
     // Re-priced inside the transaction so totals match the stock we reserve.
-    const quote = await this.pricing.quote(
-      customer.id,
-      { couponCode: dto.couponCode, shippingMethodId: dto.shippingMethodId },
-      tx,
-    );
+    const options = {
+      couponCode: dto.couponCode,
+      shippingMethodId: dto.shippingMethodId,
+    };
+    const quote =
+      buyer.kind === 'customer'
+        ? await this.pricing.quote(buyer.customer.id, options, tx)
+        : await this.pricing.quoteItems(buyer.guest.items, options, tx);
     const { summary } = quote;
     if (quote.items.length === 0) issues.push(t('cart.empty'));
     for (const item of quote.items.filter((line) => !line.available)) {
-      issues.push(`${item.name}: ${item.unavailableReason}`);
+      issues.push(
+        item.name
+          ? `${item.name}: ${item.unavailableReason}`
+          : `${item.unavailableReason}`,
+      );
     }
     if (dto.couponCode && summary.couponError) issues.push(summary.couponError);
     if (summary.shippingError) issues.push(summary.shippingError);
@@ -194,16 +313,29 @@ export class CheckoutService {
       }
     }
 
-    // Payment capture extension point: no gateway is integrated yet, so the
-    // order starts PENDING/PENDING. A provider integration would create a
-    // payment intent here (or right after commit) using paymentMethod.id and
-    // move paymentStatus to PAID from its webhook.
+    // Payment: methods whose provider is "stripe" are paid online through a
+    // PaymentIntent (created after commit) when Stripe is configured; the
+    // order waits for the webhook as paymentStatus PENDING, and is cancelled
+    // if unpaid by paymentDueAt. Everything else (cash on delivery, bank
+    // transfer, or Stripe not configured) behaves as before: PENDING until
+    // staff mark it paid. A free order has nothing to charge.
+    const online =
+      isOnlineProvider(paymentMethod!.provider) &&
+      Boolean(this.payments?.onlineEnabled) &&
+      summary.total > 0;
+    const guest = buyer.kind === 'guest' ? buyer.guest : null;
     const order = await tx.order.create({
       data: {
         number,
-        customerId: customer.id,
+        customerId: buyer.kind === 'customer' ? buyer.customer.id : null,
+        guestEmail: guest?.email,
+        guestName: guest?.name,
+        guestPhone: guest?.phone,
+        guestAccessTokenHash,
         status: 'PENDING',
         paymentStatus: 'PENDING',
+        paymentProvider: online ? STRIPE_PROVIDER : null,
+        paymentDueAt: online ? this.payments!.paymentDueAt() : null,
         subtotal: summary.subtotal,
         discountTotal: summary.discountTotal,
         taxTotal: summary.taxTotal,
@@ -234,20 +366,30 @@ export class CheckoutService {
         timeline: {
           create: {
             status: 'PENDING',
-            note: 'Order placed from the mobile app.',
+            note: guest
+              ? 'Order placed from the mobile app (guest checkout).'
+              : 'Order placed from the mobile app.',
             // Marks that this order took stock out, so cancellation/refund
             // knows it must return it (see OrdersService.restock).
-            metadata: { source: 'store', stockReserved: true },
+            metadata: {
+              source: 'store',
+              stockReserved: true,
+              guest: Boolean(guest),
+            },
           },
         },
       },
       include: STORE_ORDER_INCLUDE,
     });
 
-    await tx.cartItem.deleteMany({ where: { customerId: customer.id } });
+    if (buyer.kind === 'customer') {
+      await tx.cartItem.deleteMany({
+        where: { customerId: buyer.customer.id },
+      });
+    }
     // Committed with the order: exactly one confirmation per order, and it
     // survives a crash right after checkout.
-    await this.emails.enqueueOrderConfirmation(tx, order.id, customer.email);
+    await this.emails.enqueueOrderConfirmation(tx, order.id, buyerEmail(buyer));
     return order;
   }
 
@@ -306,12 +448,12 @@ export class CheckoutService {
 
   private async resolveAddress(
     tx: Prisma.TransactionClient,
-    customerId: string,
-    dto: CheckoutDto,
+    buyer: Buyer,
+    dto: CheckoutInput,
   ): Promise<CheckoutAddressDto | null> {
-    if (dto.addressId) {
+    if (dto.addressId && buyer.kind === 'customer') {
       const saved = await tx.customerAddress.findFirst({
-        where: { id: dto.addressId, customerId },
+        where: { id: dto.addressId, customerId: buyer.customer.id },
       });
       if (!saved) return null;
       return {

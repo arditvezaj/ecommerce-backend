@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { toNumber } from '../../common/utils/number';
 import {
@@ -7,6 +7,10 @@ import {
   toSkipTake,
 } from '../../common/utils/pagination';
 import { resolveOrderBy } from '../../common/utils/sort';
+import {
+  isOnlineProvider,
+  OrderPaymentsService,
+} from '../../payments/order-payments.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import {
   presentPublicReview,
@@ -34,6 +38,7 @@ export class CatalogService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly store: StoreSettingsService,
+    @Optional() private readonly payments?: OrderPaymentsService,
   ) {}
 
   async config() {
@@ -71,11 +76,23 @@ export class CatalogService {
         description: method.description ?? null,
         freeShippingThreshold: freeShippingThreshold(method.rules),
       })),
-      paymentMethods: paymentMethods.map((method) => ({
-        ...method,
-        provider: method.provider ?? null,
-        description: method.description ?? null,
-      })),
+      // Online (Stripe) methods are offered only while Stripe is configured.
+      paymentMethods: paymentMethods
+        .filter(
+          (method) =>
+            !isOnlineProvider(method.provider) || this.payments?.onlineEnabled,
+        )
+        .map((method) => ({
+          ...method,
+          provider: method.provider ?? null,
+          description: method.description ?? null,
+          /** Paid in the app with the Stripe Payment Sheet right after checkout. */
+          online: isOnlineProvider(method.provider),
+        })),
+      /** Publishable key for initStripe(); null when online payment is off. */
+      stripePublishableKey: this.payments?.onlineEnabled
+        ? this.payments.publishableKey
+        : null,
     };
   }
 

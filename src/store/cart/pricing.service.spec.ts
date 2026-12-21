@@ -191,4 +191,75 @@ describe('PricingService', () => {
     expect(items[0].unavailableReason).toBe('Only 10 left in stock.');
     expect(summary.subtotal).toBe(0);
   });
+
+  describe('quoteItems (guest carts)', () => {
+    const product = (overrides: Record<string, any> = {}) => ({
+      ...line().product,
+      variants: [],
+      ...overrides,
+    });
+    const guestSetup = (products: any[], options: { coupon?: any } = {}) => {
+      const client = {
+        product: { findMany: jest.fn().mockResolvedValue(products) },
+        appSettings: {
+          findUnique: jest.fn().mockResolvedValue({ currency: 'EUR' }),
+        },
+        coupon: {
+          findUnique: jest.fn().mockResolvedValue(options.coupon ?? null),
+        },
+        shippingMethod: { findFirst: jest.fn().mockResolvedValue(null) },
+      };
+      return { client, service: new PricingService(client as any) };
+    };
+
+    it('prices device lines exactly like a server cart', async () => {
+      const { service } = guestSetup([product()]);
+      const cart = await setup([line()]).quote('cust');
+      const guest = await service.quoteItems([
+        { productId: 'p1', quantity: 2 },
+      ]);
+      expect(guest.summary).toEqual(cart.summary);
+      expect(guest.items[0]).toMatchObject({
+        id: 'p1:',
+        unitPrice: 50,
+        lineTotal: 100,
+        available: true,
+      });
+    });
+
+    it('merges repeated lines and caps the quantity', async () => {
+      const { service } = guestSetup([product({ trackInventory: false })]);
+      const { items } = await service.quoteItems([
+        { productId: 'p1', quantity: 60 },
+        { productId: 'p1', quantity: 60 },
+      ]);
+      expect(items).toHaveLength(1);
+      expect(items[0].quantity).toBe(99);
+    });
+
+    it('applies coupons the same way', async () => {
+      const { service } = guestSetup([product()], { coupon: coupon() });
+      const { summary } = await service.quoteItems(
+        [{ productId: 'p1', quantity: 2 }],
+        { couponCode: 'save' },
+      );
+      expect(summary.discountTotal).toBe(10);
+    });
+
+    it('reports unknown products and foreign options as unavailable lines', async () => {
+      const { service } = guestSetup([
+        product({ _count: { variants: 1 }, variants: [] }),
+      ]);
+      const { items, summary } = await service.quoteItems([
+        { productId: 'p1', variantId: 'v-of-other-product', quantity: 1 },
+        { productId: 'gone', quantity: 1 },
+      ]);
+      expect(items.map((item) => item.available)).toEqual([false, false]);
+      expect(items[0].unavailableReason).toBe(
+        'The selected option does not belong to this product.',
+      );
+      expect(items[1].unavailableReason).toBe('Product not found.');
+      expect(summary.total).toBe(0);
+    });
+  });
 });

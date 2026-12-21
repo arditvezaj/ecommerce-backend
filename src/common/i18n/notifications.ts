@@ -16,6 +16,8 @@ export const NOTIFICATION_KEYS = [
   'refundRequest',
   'lowStock',
   'outOfStock',
+  'paymentReceived',
+  'paymentFailed',
 ] as const;
 
 export type NotificationKey = (typeof NOTIFICATION_KEYS)[number];

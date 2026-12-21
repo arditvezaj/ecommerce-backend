@@ -20,18 +20,26 @@ import { imageUploadOptions, publicUploadUrl } from '../common/image-upload';
 import type { AuthenticatedCustomer } from '../common/store.types';
 import { CurrentCustomer } from './current-customer.decorator';
 import { CustomerAuthService } from './customer-auth.service';
-import { CustomerJwtGuard } from './customer-jwt.guard';
+import {
+  CustomerJwtGuard,
+  OptionalCustomerJwtGuard,
+} from './customer-jwt.guard';
 import {
   ChangeCustomerPasswordDto,
   CustomerLoginDto,
   CustomerRefreshDto,
   DeleteCustomerAccountDto,
+  ForgotPasswordDto,
   RegisterCustomerDto,
+  ResetPasswordDto,
   UpdateCustomerProfileDto,
+  VerifyEmailDto,
 } from './dto/customer-auth.dto';
 import { err } from '../../common/i18n/translate';
 
 const AUTH_THROTTLE = { default: { limit: 10, ttl: 60_000 } };
+/** Endpoints that send email: tighter, per IP. */
+const EMAIL_THROTTLE = { default: { limit: 5, ttl: 60_000 } };
 
 @ApiTags('store-auth')
 @Controller('store/auth')
@@ -68,6 +76,52 @@ export class CustomerAuthController {
     @Headers('user-agent') userAgent?: string,
   ) {
     return this.auth.refresh(dto.refreshToken, { ip, userAgent });
+  }
+
+  /** Always 200 { success: true }, whether or not the email has an account. */
+  @Post('forgot-password')
+  @HttpCode(200)
+  @Throttle(EMAIL_THROTTLE)
+  forgotPassword(@Body() dto: ForgotPasswordDto) {
+    return this.auth.forgotPassword(dto.email);
+  }
+
+  /** { email, code, newPassword } or { token, newPassword } → { customer, tokens }. */
+  @Post('reset-password')
+  @HttpCode(200)
+  @Throttle(AUTH_THROTTLE)
+  resetPassword(
+    @Body() dto: ResetPasswordDto,
+    @Ip() ip: string,
+    @Headers('user-agent') userAgent?: string,
+  ) {
+    return this.auth.resetPassword(dto, { ip, userAgent });
+  }
+
+  /**
+   * { code } with the Bearer token, or { token } from the link without one.
+   * Returns { customer }.
+   */
+  @Post('verify-email')
+  @HttpCode(200)
+  @ApiBearerAuth()
+  @UseGuards(OptionalCustomerJwtGuard)
+  @Throttle(AUTH_THROTTLE)
+  verifyEmail(
+    @Body() dto: VerifyEmailDto,
+    @CurrentCustomer() customer?: AuthenticatedCustomer,
+  ) {
+    return this.auth.verifyEmail(dto, customer);
+  }
+
+  /** Emails a new confirmation code and link; 429 if one was sent less than a minute ago. */
+  @Post('resend-verification')
+  @HttpCode(200)
+  @ApiBearerAuth()
+  @UseGuards(CustomerJwtGuard)
+  @Throttle(EMAIL_THROTTLE)
+  resendVerification(@CurrentCustomer() customer: AuthenticatedCustomer) {
+    return this.auth.resendVerification(customer.id);
   }
 
   @Post('logout')

@@ -4,6 +4,7 @@ import { toNumber } from '../common/utils/number';
 export const ORDER_INCLUDE = {
   customer: { select: { id: true, name: true, email: true, phone: true } },
   items: true,
+  invoice: { select: { number: true, issuedAt: true } },
   timeline: { orderBy: { createdAt: 'asc' as const } },
 };
 
@@ -43,7 +44,9 @@ export const presentAddress = (value: unknown) => {
  * `customerName`, ...) and the admin dashboard contract (`orderNumber`,
  * `total`, `customer`, timeline `label`/`description`/`happenedAt`, ...).
  */
-export const presentOrder = (order: any) => {
+export const presentOrder = (input: any) => {
+  // The guest's access token hash is a credential: never part of a response.
+  const { guestAccessTokenHash: _secret, ...order } = input ?? {};
   const shippingAddress = presentAddress(order.shippingAddress);
   const billingAddress = presentAddress(order.billingAddress);
   const rawAddress = asRecord(order.shippingAddress);
@@ -56,12 +59,15 @@ export const presentOrder = (order: any) => {
       }
     : {
         id: '',
-        name: shippingAddress.name || 'Guest',
-        email: text(rawAddress.email),
+        name: order.guestName || shippingAddress.name || 'Guest',
+        email: order.guestEmail || text(rawAddress.email),
+        phone: order.guestPhone ?? undefined,
       };
 
   return {
     ...order,
+    /** True for guest-checkout orders not (yet) attached to an account. */
+    guest: !order.customerId && Boolean(order.guestEmail),
     orderNumber: order.number,
     status: String(order.status).toLowerCase(),
     paymentStatus: String(order.paymentStatus).toLowerCase(),
@@ -77,6 +83,10 @@ export const presentOrder = (order: any) => {
     shippingAddress,
     billingAddress,
     internalNotes: order.internalNotes ?? '',
+    /** The issued invoice (GET /orders/:id/invoice downloads it), or null. */
+    invoice: order.invoice
+      ? { number: order.invoice.number, issuedAt: order.invoice.issuedAt }
+      : null,
     refundRequest: order.refundRequestedAt
       ? {
           requestedAt: order.refundRequestedAt,

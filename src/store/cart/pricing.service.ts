@@ -8,6 +8,13 @@ import { effectivePrice } from '../common/store-presenters';
 
 export const MAX_LINE_QUANTITY = 99;
 
+/** A line sent by the device (guest cart): no server cart involved. */
+export interface QuoteItemInput {
+  productId: string;
+  variantId?: string | null;
+  quantity: number;
+}
+
 export interface QuoteOptions {
   couponCode?: string;
   shippingMethodId?: string;
@@ -90,9 +97,15 @@ export function couponDiscount(type: string, value: number, subtotal: number) {
   return 0;
 }
 
+const PRODUCT_INCLUDE = {
+  images: { orderBy: { position: 'asc' as const }, take: 1 },
+  _count: { select: { variants: true } },
+};
+
 /**
- * Prices the customer's server-side cart. Shared by the cart endpoints and
- * checkout (which passes its transaction client), so what the customer sees
+ * Prices a cart: the customer's server-side cart (`quote`) or lines sent by
+ * a guest's device (`quoteItems`). Shared by the cart endpoints and both
+ * checkouts (which pass their transaction client), so what the customer sees
  * is exactly what the order is created with.
  */
 @Injectable()
@@ -104,24 +117,118 @@ export class PricingService {
     options: QuoteOptions = {},
     client: Prisma.TransactionClient = this.prisma,
   ): Promise<Quote> {
-    const [rows, settings] = await Promise.all([
-      client.cartItem.findMany({
-        where: { customerId },
-        orderBy: { createdAt: 'asc' },
-        include: {
-          variant: true,
-          product: {
-            include: {
-              images: { orderBy: { position: 'asc' }, take: 1 },
-              _count: { select: { variants: true } },
+    const rows = await client.cartItem.findMany({
+      where: { customerId },
+      orderBy: { createdAt: 'asc' },
+      include: { variant: true, product: { include: PRODUCT_INCLUDE } },
+    });
+    return this.price(
+      rows.map((row) => this.line(row)),
+      options,
+      client,
+    );
+  }
+
+  /**
+   * Prices lines that aren't in a server cart (guest checkout and quote).
+   * Repeated product/variant pairs are merged. Lines whose product is gone or
+   * whose option doesn't belong to it come back unavailable, like stale cart
+   * lines, instead of failing the whole quote. Line ids are
+   * `<productId>:<variantId or empty>`.
+   */
+  async quoteItems(
+    input: QuoteItemInput[],
+    options: QuoteOptions = {},
+    client: Prisma.TransactionClient = this.prisma,
+  ): Promise<Quote> {
+    const merged = new Map<string, Required<QuoteItemInput>>();
+    for (const item of input) {
+      const variantId = item.variantId ?? null;
+      const key = `${item.productId}:${variantId ?? ''}`;
+      const quantity = (merged.get(key)?.quantity ?? 0) + item.quantity;
+      merged.set(key, {
+        productId: item.productId,
+        variantId,
+        quantity: Math.min(quantity, MAX_LINE_QUANTITY),
+      });
+    }
+    const entries = [...merged.entries()];
+    const products = entries.length
+      ? await client.product.findMany({
+          where: {
+            id: { in: [...new Set(entries.map(([, e]) => e.productId))] },
+          },
+          include: {
+            ...PRODUCT_INCLUDE,
+            variants: {
+              where: {
+                id: {
+                  in: entries
+                    .map(([, e]) => e.variantId)
+                    .filter((id): id is string => Boolean(id)),
+                },
+              },
             },
           },
-        },
-      }),
-      client.appSettings.findUnique({ where: { singleton: true } }),
-    ]);
+        })
+      : [];
+    const byId = new Map(products.map((product) => [product.id, product]));
 
-    const items = rows.map((row) => this.line(row));
+    const lines = entries.map(([key, entry]): QuoteLine => {
+      const product = byId.get(entry.productId);
+      if (!product) return this.missingLine(key, entry, t('product.notFound'));
+      const variant = entry.variantId
+        ? product.variants.find((v) => v.id === entry.variantId)
+        : null;
+      if (entry.variantId && !variant) {
+        return {
+          ...this.line({
+            id: key,
+            quantity: entry.quantity,
+            product,
+            variant: null,
+          }),
+          variantId: entry.variantId,
+          available: false,
+          unavailableReason: t('cart.optionMismatch'),
+        };
+      }
+      return this.line({ id: key, quantity: entry.quantity, product, variant });
+    });
+    return this.price(lines, options, client);
+  }
+
+  private missingLine(
+    id: string,
+    entry: Required<QuoteItemInput>,
+    reason: string,
+  ): QuoteLine {
+    return {
+      id,
+      productId: entry.productId,
+      variantId: entry.variantId,
+      name: '',
+      variantName: null,
+      sku: '',
+      imageUrl: null,
+      quantity: entry.quantity,
+      unitPrice: 0,
+      lineTotal: 0,
+      taxRate: 0,
+      available: false,
+      unavailableReason: reason,
+      maxQuantity: 0,
+    };
+  }
+
+  private async price(
+    items: QuoteLine[],
+    options: QuoteOptions,
+    client: Prisma.TransactionClient,
+  ): Promise<Quote> {
+    const settings = await client.appSettings.findUnique({
+      where: { singleton: true },
+    });
     const payable = items.filter((item) => item.available);
     const subtotal = roundMoney(
       payable.reduce((sum, item) => sum + item.lineTotal, 0),

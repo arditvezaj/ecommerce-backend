@@ -1,4 +1,5 @@
 import { toNullableNumber, toNumber } from '../../common/utils/number';
+import { canPayOnline } from '../../payments/order-payments.service';
 import { presentInvoiceRef } from '../invoices/invoice-ref';
 
 export interface RatingSummary {
@@ -95,6 +96,8 @@ const TIMELINE_LABELS: Record<string, string> = {
   DELIVERED: 'Delivered',
   CANCELLED: 'Cancelled',
   REFUNDED: 'Refunded',
+  PAID: 'Payment received',
+  PAYMENT_FAILED: 'Payment failed',
 };
 
 export const canCustomerCancel = (order: {
@@ -138,6 +141,13 @@ export function presentStoreOrder(order: any, methods?: MethodNames) {
     status: String(order.status).toLowerCase(),
     paymentStatus: String(order.paymentStatus).toLowerCase(),
     fulfillmentStatus: String(order.fulfillmentStatus).toLowerCase(),
+    /** "stripe" when paid online in the app, null for offline methods. */
+    paymentProvider: order.paymentProvider ?? null,
+    /** Show "Pay now": POST /store/orders/:id/payment returns Payment Sheet params. */
+    canPay: canPayOnline(order),
+    /** Unpaid online orders are cancelled automatically after this time. */
+    paymentDueAt: canPayOnline(order) ? (order.paymentDueAt ?? null) : null,
+    paidAt: order.paidAt ?? null,
     items: (order.items ?? []).map((item: any) => ({
       id: item.id,
       productId: item.productId,
@@ -185,6 +195,7 @@ export function presentCustomer(customer: any) {
     phone: customer.phone ?? null,
     avatarUrl: customer.avatarUrl ?? null,
     status: String(customer.status).toLowerCase(),
+    emailVerified: Boolean(customer.emailVerifiedAt),
     createdAt: customer.createdAt,
   };
 }

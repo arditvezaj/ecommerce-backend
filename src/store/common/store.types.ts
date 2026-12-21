@@ -5,6 +5,8 @@ export interface AuthenticatedCustomer {
   id: string;
   email: string;
   name: string;
+  /** Whether the customer confirmed their email address. */
+  emailVerified?: boolean;
 }
 
 export interface CustomerRequest extends Request {

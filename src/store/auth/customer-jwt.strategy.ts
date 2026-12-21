@@ -44,11 +44,22 @@ export class CustomerJwtStrategy extends PassportStrategy(
     }
     const customer = await this.prisma.customer.findUnique({
       where: { id: payload.sub },
-      select: { id: true, email: true, name: true, status: true },
+      select: {
+        id: true,
+        email: true,
+        name: true,
+        status: true,
+        emailVerifiedAt: true,
+      },
     });
     if (!customer || customer.status !== 'ACTIVE') {
       throw new UnauthorizedException(err('auth.accountInactive'));
     }
-    return { id: customer.id, email: customer.email, name: customer.name };
+    return {
+      id: customer.id,
+      email: customer.email,
+      name: customer.name,
+      emailVerified: Boolean(customer.emailVerifiedAt),
+    };
   }
 }

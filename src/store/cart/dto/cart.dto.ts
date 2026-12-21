@@ -59,3 +59,21 @@ export class ValidateCouponDto {
   @MaxLength(64)
   code!: string;
 }
+
+/** POST /store/cart/quote: prices a guest cart kept on the device. */
+export class CartQuoteDto {
+  @IsArray()
+  @ArrayMaxSize(100)
+  @ValidateNested({ each: true })
+  @Type(() => AddCartItemDto)
+  items!: AddCartItemDto[];
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  couponCode?: string;
+
+  @IsOptional()
+  @IsUUID()
+  shippingMethodId?: string;
+}

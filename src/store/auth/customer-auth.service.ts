@@ -14,8 +14,11 @@ import { isUuid } from '../common/store.types';
 import {
   ChangeCustomerPasswordDto,
   RegisterCustomerDto,
+  ResetPasswordDto,
   UpdateCustomerProfileDto,
+  VerifyEmailDto,
 } from './dto/customer-auth.dto';
+import { CustomerAuthCodesService } from './customer-auth-codes.service';
 import { customerAccessSecret } from './customer-jwt.strategy';
 import { err } from '../../common/i18n/translate';
 
@@ -36,6 +39,7 @@ export class CustomerAuthService {
     private readonly prisma: PrismaService,
     private readonly jwt: JwtService,
     private readonly config: ConfigService,
+    private readonly codes: CustomerAuthCodesService,
   ) {}
 
   async register(dto: RegisterCustomerDto, context: ClientContext = {}) {
@@ -45,8 +49,10 @@ export class CustomerAuthService {
       select: { id: true },
     });
     // Existing rows (including guest customers created from admin orders)
-    // are never claimed here: without email verification that would hand a
-    // stranger someone else's order history.
+    // are never claimed here: that would hand a stranger someone else's
+    // order history. Such customers use forgot-password, which proves they
+    // own the address. Guest-checkout orders are attached only once this
+    // new account verifies its email (see verifyEmail).
     if (existing) {
       throw new ConflictException(err('auth.emailTaken'));
     }
@@ -59,6 +65,8 @@ export class CustomerAuthService {
         lastLoginAt: new Date(),
       },
     });
+    // Registration never waits for (or fails on) the email.
+    this.codes.issueInBackground(customer, 'EMAIL_VERIFICATION');
     return {
       customer: presentCustomer(customer),
       tokens: await this.issueTokens(customer.id, context),
@@ -82,6 +90,9 @@ export class CustomerAuthService {
       where: { id: customer.id },
       data: { lastLoginAt: new Date() },
     });
+    if (updated.emailVerifiedAt) {
+      await this.attachGuestOrders(updated.id, updated.email);
+    }
     return {
       customer: presentCustomer(updated),
       tokens: await this.issueTokens(customer.id, context),
@@ -147,6 +158,184 @@ export class CustomerAuthService {
     return { success: true };
   }
 
+  /**
+   * Emails a reset code and link if the address belongs to an active account.
+   * Always answers the same, at the same speed, so it can't be used to find
+   * out who has an account.
+   */
+  async forgotPassword(email: string) {
+    const customer = await this.prisma.customer.findUnique({
+      where: { email: email.toLowerCase().trim() },
+      select: { id: true, email: true, name: true, status: true },
+    });
+    if (customer?.status === 'ACTIVE') {
+      this.codes.issueInBackground(customer, 'PASSWORD_RESET');
+    }
+    return { success: true };
+  }
+
+  /**
+   * Sets a new password with the emailed code (plus email) or link token.
+   * Every session is revoked and the customer is signed straight in. The
+   * reset proves the customer owns the address, so it also verifies it.
+   */
+  async resetPassword(dto: ResetPasswordDto, context: ClientContext = {}) {
+    let record: { customerId: string; email: string };
+    if (dto.token) {
+      record = await this.codes.consumeToken(dto.token, 'PASSWORD_RESET');
+    } else if (dto.email && dto.code) {
+      const owner = await this.prisma.customer.findUnique({
+        where: { email: dto.email.toLowerCase().trim() },
+        select: { id: true },
+      });
+      // Unknown emails fail exactly like wrong codes.
+      if (!owner) throw new BadRequestException(err('auth.codeInvalid'));
+      record = await this.codes.consumeCode(
+        owner.id,
+        'PASSWORD_RESET',
+        dto.code,
+      );
+    } else {
+      throw new BadRequestException(err('auth.codeOrTokenRequired'));
+    }
+
+    const current = await this.prisma.customer.findUnique({
+      where: { id: record.customerId },
+    });
+    // The account was deleted or suspended after the email went out.
+    if (
+      !current ||
+      current.status !== 'ACTIVE' ||
+      current.email !== record.email
+    ) {
+      throw new BadRequestException(
+        err(dto.token ? 'auth.linkInvalid' : 'auth.codeInvalid'),
+      );
+    }
+
+    const passwordHash = await argon2.hash(dto.newPassword);
+    const customer = await this.prisma.$transaction(async (tx) => {
+      await tx.customerRefreshToken.updateMany({
+        where: { customerId: current.id, revokedAt: null },
+        data: { revokedAt: new Date() },
+      });
+      await tx.customerAuthCode.updateMany({
+        where: {
+          customerId: current.id,
+          purpose: 'PASSWORD_RESET',
+          usedAt: null,
+          revokedAt: null,
+        },
+        data: { revokedAt: new Date() },
+      });
+      return tx.customer.update({
+        where: { id: current.id },
+        data: {
+          passwordHash,
+          emailVerifiedAt: current.emailVerifiedAt ?? new Date(),
+          lastLoginAt: new Date(),
+        },
+      });
+    });
+    await this.attachGuestOrders(customer.id, customer.email);
+    return {
+      customer: presentCustomer(customer),
+      tokens: await this.issueTokens(customer.id, context),
+    };
+  }
+
+  /**
+   * Confirms the email address with the code (signed in) or the link token
+   * (no sign-in needed). Repeating it once verified is harmless. Guest
+   * orders placed with this address are attached to the account.
+   */
+  async verifyEmail(dto: VerifyEmailDto, signedIn?: { id: string } | null) {
+    let customerId: string;
+    if (dto.token) {
+      const row = await this.codes.findToken(dto.token);
+      // A second tap on an already used link of a verified account: fine.
+      if (row?.purpose === 'EMAIL_VERIFICATION' && row.usedAt) {
+        const owner = await this.prisma.customer.findUnique({
+          where: { id: row.customerId },
+        });
+        if (owner?.emailVerifiedAt && owner.email === row.email) {
+          return { customer: presentCustomer(owner) };
+        }
+      }
+      const record = await this.codes.consumeToken(
+        dto.token,
+        'EMAIL_VERIFICATION',
+      );
+      await this.markVerified(
+        record.customerId,
+        record.email,
+        'auth.linkInvalid',
+      );
+      customerId = record.customerId;
+    } else if (dto.code) {
+      if (!signedIn) {
+        throw new UnauthorizedException(err('auth.customerTokenRequired'));
+      }
+      const current = await this.prisma.customer.findUniqueOrThrow({
+        where: { id: signedIn.id },
+      });
+      if (current.emailVerifiedAt)
+        return { customer: presentCustomer(current) };
+      const record = await this.codes.consumeCode(
+        current.id,
+        'EMAIL_VERIFICATION',
+        dto.code,
+      );
+      await this.markVerified(current.id, record.email, 'auth.codeInvalid');
+      customerId = current.id;
+    } else {
+      throw new BadRequestException(err('auth.codeOrTokenRequired'));
+    }
+    const customer = await this.prisma.customer.findUniqueOrThrow({
+      where: { id: customerId },
+    });
+    await this.attachGuestOrders(customer.id, customer.email);
+    return { customer: presentCustomer(customer) };
+  }
+
+  /** Sends a new confirmation email (at most once a minute). */
+  async resendVerification(customerId: string) {
+    const customer = await this.prisma.customer.findUniqueOrThrow({
+      where: { id: customerId },
+      select: { id: true, email: true, name: true, emailVerifiedAt: true },
+    });
+    if (customer.emailVerifiedAt) return { success: true, emailVerified: true };
+    CustomerAuthCodesService.assertSent(
+      await this.codes.issue(customer, 'EMAIL_VERIFICATION'),
+    );
+    return { success: true, emailVerified: false };
+  }
+
+  /**
+   * Moves guest-checkout orders placed with this email into the account.
+   * Only called once the account has proven it owns the address.
+   */
+  async attachGuestOrders(customerId: string, email: string) {
+    const { count } = await this.prisma.order.updateMany({
+      where: { customerId: null, guestEmail: email.toLowerCase() },
+      data: { customerId },
+    });
+    return count;
+  }
+
+  private async markVerified(
+    customerId: string,
+    email: string,
+    failure: 'auth.linkInvalid' | 'auth.codeInvalid',
+  ) {
+    // Only the address the code was sent to is verified; it must still be the account's.
+    const updated = await this.prisma.customer.updateMany({
+      where: { id: customerId, email, status: 'ACTIVE' },
+      data: { emailVerifiedAt: new Date() },
+    });
+    if (updated.count === 0) throw new BadRequestException(err(failure));
+  }
+
   async me(customerId: string) {
     const customer = await this.prisma.customer.findUniqueOrThrow({
       where: { id: customerId },
@@ -188,6 +377,15 @@ export class CustomerAuthService {
         where: { customerId, revokedAt: null },
         data: { revokedAt: new Date() },
       });
+      await tx.customerAuthCode.updateMany({
+        where: {
+          customerId,
+          purpose: 'PASSWORD_RESET',
+          usedAt: null,
+          revokedAt: null,
+        },
+        data: { revokedAt: new Date() },
+      });
       return tx.customer.update({
         where: { id: customerId },
         data: { passwordHash: await argon2.hash(dto.newPassword) },
@@ -212,6 +410,7 @@ export class CustomerAuthService {
       this.prisma.wishlistItem.deleteMany({ where: { customerId } }),
       this.prisma.devicePushToken.deleteMany({ where: { customerId } }),
       this.prisma.customerRefreshToken.deleteMany({ where: { customerId } }),
+      this.prisma.customerAuthCode.deleteMany({ where: { customerId } }),
       this.prisma.notification.deleteMany({ where: { customerId } }),
       this.prisma.review.updateMany({
         where: { customerId },
@@ -225,6 +424,8 @@ export class CustomerAuthService {
           phone: null,
           avatarUrl: null,
           passwordHash: null,
+          emailVerifiedAt: null,
+          stripeCustomerId: null,
           status: 'DEACTIVATED',
         },
       }),

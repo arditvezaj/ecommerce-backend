@@ -286,6 +286,29 @@ describe('invoice document', () => {
   });
 });
 
+describe('invoice payment status', () => {
+  // The invoice is issued at checkout but the PDF is always built from the
+  // stored order, so a card payment confirmed later by the Stripe webhook
+  // (or a failed one) shows up on the next download.
+  it.each([
+    ['PENDING', 'Pending'],
+    ['PAID', 'Paid'],
+    ['FAILED', 'Failed'],
+  ])('shows %s as %s, without a status mark', (paymentStatus, label) => {
+    const doc = build('en', { paymentStatus });
+    expect(doc.payment).toContainEqual({
+      label: 'Payment status',
+      value: label,
+    });
+    expect(doc.statusMark).toBeNull();
+  });
+
+  it('marks a refunded card payment', () => {
+    const doc = build('en', { paymentStatus: 'REFUNDED' });
+    expect(doc.statusMark?.mark).toBe('REFUNDED');
+  });
+});
+
 describe('invoice PDF', () => {
   it.each(['en', 'sq', 'sr'])('renders a valid PDF in %s', async (locale) => {
     const pdf = await renderInvoicePdf(build(locale));

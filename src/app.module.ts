@@ -20,6 +20,7 @@ import { MediaModule } from './media/media.module';
 import { NotificationsModule } from './notifications/notifications.module';
 import { OrdersModule } from './orders/orders.module';
 import { PaymentMethodsModule } from './payment-methods/payment-methods.module';
+import { PaymentsModule } from './payments/payments.module';
 import { PermissionsModule } from './permissions/permissions.module';
 import { PrismaModule } from './prisma/prisma.module';
 import { ProductsModule } from './products/products.module';
@@ -46,6 +47,7 @@ import { UsersModule } from './users/users.module';
     PermissionsModule,
     PushModule,
     MailModule,
+    PaymentsModule,
     AuthModule,
     DashboardModule,
     ProductsModule,

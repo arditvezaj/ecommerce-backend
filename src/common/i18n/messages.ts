@@ -205,6 +205,62 @@ export const MESSAGES = {
     de: 'Administratoren nutzen das Web-Adminpanel. Der Mitarbeitermodus der App ist für Manager, Mitarbeiter und Praktikanten.',
     sr: 'Administratori koriste veb administratorski panel. Režim osoblja u aplikaciji je za menadžere, radnike i pripravnike.',
   },
+  'auth.codeInvalid': {
+    en: 'This code is wrong or has expired. Check it, or request a new one.',
+    sq: 'Ky kod është i gabuar ose ka skaduar. Kontrollojeni ose kërkoni një të ri.',
+    de: 'Dieser Code ist falsch oder abgelaufen. Prüfen Sie ihn oder fordern Sie einen neuen an.',
+    sr: 'Ovaj kod je pogrešan ili je istekao. Proverite ga ili zatražite novi.',
+  },
+  'auth.linkInvalid': {
+    en: 'This link is invalid or has expired. Request a new one.',
+    sq: 'Kjo lidhje është e pavlefshme ose ka skaduar. Kërkoni një të re.',
+    de: 'Dieser Link ist ungültig oder abgelaufen. Fordern Sie einen neuen an.',
+    sr: 'Ovaj link nije važeći ili je istekao. Zatražite novi.',
+  },
+  'auth.codeOrTokenRequired': {
+    en: 'Send either the email and code, or the token from the link.',
+    sq: 'Dërgoni ose email-in dhe kodin, ose token-in nga lidhja.',
+    de: 'Senden Sie entweder E-Mail-Adresse und Code oder das Token aus dem Link.',
+    sr: 'Pošaljite email i kod, ili token iz linka.',
+  },
+  'auth.resendTooSoon': {
+    en: 'A code was sent a moment ago. Wait {seconds} seconds before asking for another.',
+    sq: 'Një kod u dërgua pak më parë. Prisni {seconds} sekonda para se të kërkoni një tjetër.',
+    de: 'Gerade wurde ein Code gesendet. Warten Sie {seconds} Sekunden, bevor Sie einen neuen anfordern.',
+    sr: 'Kod je upravo poslat. Sačekajte {seconds} sekundi pre nego što zatražite novi.',
+  },
+  'auth.emailNotVerified': {
+    en: 'Please confirm your email address first.',
+    sq: 'Ju lutemi konfirmoni fillimisht adresën tuaj të email-it.',
+    de: 'Bitte bestätigen Sie zuerst Ihre E-Mail-Adresse.',
+    sr: 'Prvo potvrdite svoju email adresu.',
+  },
+
+  // Online payment (Stripe).
+  'payment.unavailable': {
+    en: 'Online payment is not available right now. Please try again shortly.',
+    sq: 'Pagesa online nuk është e disponueshme tani. Provoni përsëri pas pak.',
+    de: 'Die Online-Zahlung ist gerade nicht verfügbar. Bitte versuchen Sie es gleich noch einmal.',
+    sr: 'Onlajn plaćanje trenutno nije dostupno. Pokušajte ponovo uskoro.',
+  },
+  'payment.notPayable': {
+    en: 'This order does not need an online payment, or can no longer be paid.',
+    sq: 'Kjo porosi nuk kërkon pagesë online ose nuk mund të paguhet më.',
+    de: 'Diese Bestellung erfordert keine Online-Zahlung oder kann nicht mehr bezahlt werden.',
+    sr: 'Ova porudžbina ne zahteva onlajn plaćanje ili se više ne može platiti.',
+  },
+  'payment.refundFailed': {
+    en: 'The card refund could not be issued, so the order was not changed. Please try again.',
+    sq: 'Rimbursimi në kartelë nuk mund të kryhej, prandaj porosia nuk u ndryshua. Provoni përsëri.',
+    de: 'Die Kartenerstattung konnte nicht veranlasst werden, die Bestellung wurde daher nicht geändert. Bitte versuchen Sie es erneut.',
+    sr: 'Povraćaj novca na karticu nije uspeo, pa porudžbina nije izmenjena. Pokušajte ponovo.',
+  },
+  'payment.webhookInvalid': {
+    en: 'The webhook signature is missing or invalid.',
+    sq: 'Nënshkrimi i webhook-ut mungon ose është i pavlefshëm.',
+    de: 'Die Webhook-Signatur fehlt oder ist ungültig.',
+    sr: 'Potpis webhook-a nedostaje ili nije ispravan.',
+  },
 
   // Catalogue.
   'brand.notFound': {
@@ -458,6 +514,12 @@ export const MESSAGES = {
     sq: 'Lidhja e faturës është e pavlefshme ose ka skaduar.',
     de: 'Der Rechnungslink ist ungültig oder abgelaufen.',
     sr: 'Link fakture nije važeći ili je istekao.',
+  },
+  'invoice.notIssued': {
+    en: 'No invoice was issued for this order.',
+    sq: 'Për këtë porosi nuk është lëshuar faturë.',
+    de: 'Für diese Bestellung wurde keine Rechnung ausgestellt.',
+    sr: 'Za ovu porudžbinu nije izdata faktura.',
   },
 
   // Order status, as a word inside the order messages above.
@@ -803,6 +865,117 @@ export const MESSAGES = {
     sq: '{name} nuk ka më në stok.',
     de: '{name} ist nicht mehr vorrätig.',
     sr: '{name} više nema na stanju.',
+  },
+  'notify.paymentReceived.title': {
+    en: 'Payment received',
+    sq: 'Pagesa u pranua',
+    de: 'Zahlung erhalten',
+    sr: 'Uplata primljena',
+  },
+  'notify.paymentReceived.body': {
+    en: 'We have received your payment for order {number}.',
+    sq: 'E kemi pranuar pagesën tënde për porosinë {number}.',
+    de: 'Wir haben deine Zahlung für die Bestellung {number} erhalten.',
+    sr: 'Primili smo tvoju uplatu za porudžbinu {number}.',
+  },
+  'notify.paymentFailed.title': {
+    en: 'Payment failed',
+    sq: 'Pagesa dështoi',
+    de: 'Zahlung fehlgeschlagen',
+    sr: 'Plaćanje nije uspelo',
+  },
+  'notify.paymentFailed.body': {
+    en: 'Order {number}: the card payment of {amount} failed. {reason}',
+    sq: 'Porosia {number}: pagesa me kartelë prej {amount} dështoi. {reason}',
+    de: 'Bestellung {number}: Die Kartenzahlung über {amount} ist fehlgeschlagen. {reason}',
+    sr: 'Porudžbina {number}: plaćanje karticom od {amount} nije uspelo. {reason}',
+  },
+
+  // Account emails (password reset, email confirmation). Formal, like the
+  // order confirmation. {store} is the store name.
+  'email.greeting': {
+    en: 'Hello {name},',
+    sq: 'Përshëndetje {name},',
+    de: 'Hallo {name},',
+    sr: 'Zdravo {name},',
+  },
+  'email.greetingNoName': {
+    en: 'Hello,',
+    sq: 'Përshëndetje,',
+    de: 'Hallo,',
+    sr: 'Zdravo,',
+  },
+  'email.reset.subject': {
+    en: 'Reset your {store} password',
+    sq: 'Rivendosni fjalëkalimin tuaj në {store}',
+    de: 'Passwort für {store} zurücksetzen',
+    sr: 'Resetujte lozinku za {store}',
+  },
+  'email.reset.intro': {
+    en: 'We received a request to reset the password of your {store} account. Enter this code in the app:',
+    sq: 'Morëm një kërkesë për të rivendosur fjalëkalimin e llogarisë suaj në {store}. Shkruani këtë kod në aplikacion:',
+    de: 'Wir haben eine Anfrage erhalten, das Passwort Ihres {store}-Kontos zurückzusetzen. Geben Sie diesen Code in der App ein:',
+    sr: 'Primili smo zahtev za resetovanje lozinke vašeg {store} naloga. Unesite ovaj kod u aplikaciji:',
+  },
+  'email.reset.button': {
+    en: 'Reset password',
+    sq: 'Rivendos fjalëkalimin',
+    de: 'Passwort zurücksetzen',
+    sr: 'Resetuj lozinku',
+  },
+  'email.reset.ignore': {
+    en: 'If you did not ask for this, you can ignore this email. Your password stays the same.',
+    sq: 'Nëse nuk e keni kërkuar këtë, mund ta injoroni këtë email. Fjalëkalimi juaj mbetet i njëjtë.',
+    de: 'Wenn Sie das nicht angefordert haben, können Sie diese E-Mail ignorieren. Ihr Passwort bleibt unverändert.',
+    sr: 'Ako niste vi poslali zahtev, zanemarite ovaj email. Vaša lozinka ostaje ista.',
+  },
+  'email.verify.subject': {
+    en: 'Confirm your email for {store}',
+    sq: 'Konfirmoni email-in tuaj për {store}',
+    de: 'Bestätigen Sie Ihre E-Mail-Adresse für {store}',
+    sr: 'Potvrdite svoj email za {store}',
+  },
+  'email.verify.intro': {
+    en: 'Welcome to {store}! Enter this code in the app to confirm your email address:',
+    sq: 'Mirë se vini në {store}! Shkruani këtë kod në aplikacion për të konfirmuar adresën tuaj të email-it:',
+    de: 'Willkommen bei {store}! Geben Sie diesen Code in der App ein, um Ihre E-Mail-Adresse zu bestätigen:',
+    sr: 'Dobro došli u {store}! Unesite ovaj kod u aplikaciji da biste potvrdili svoju email adresu:',
+  },
+  'email.verify.button': {
+    en: 'Confirm email',
+    sq: 'Konfirmo email-in',
+    de: 'E-Mail bestätigen',
+    sr: 'Potvrdi email',
+  },
+  'email.verify.ignore': {
+    en: 'If you did not create an account, you can ignore this email.',
+    sq: 'Nëse nuk keni krijuar llogari, mund ta injoroni këtë email.',
+    de: 'Wenn Sie kein Konto erstellt haben, können Sie diese E-Mail ignorieren.',
+    sr: 'Ako niste napravili nalog, zanemarite ovaj email.',
+  },
+  'email.orTap': {
+    en: 'Or open this email on your phone and tap the button:',
+    sq: 'Ose hapeni këtë email në telefon dhe prekni butonin:',
+    de: 'Oder öffnen Sie diese E-Mail auf Ihrem Telefon und tippen Sie auf die Schaltfläche:',
+    sr: 'Ili otvorite ovaj email na telefonu i dodirnite dugme:',
+  },
+  'email.expiry': {
+    en: 'The code and the button work once and expire in {minutes} minutes.',
+    sq: 'Kodi dhe butoni funksionojnë një herë dhe skadojnë pas {minutes} minutash.',
+    de: 'Code und Schaltfläche funktionieren einmal und laufen in {minutes} Minuten ab.',
+    sr: 'Kod i dugme rade jednom i ističu za {minutes} minuta.',
+  },
+  'email.expiryHours': {
+    en: 'The code and the button work once and expire in {hours} hours.',
+    sq: 'Kodi dhe butoni funksionojnë një herë dhe skadojnë pas {hours} orësh.',
+    de: 'Code und Schaltfläche funktionieren einmal und laufen in {hours} Stunden ab.',
+    sr: 'Kod i dugme rade jednom i ističu za {hours} sati.',
+  },
+  'email.signOff': {
+    en: 'The {store} team',
+    sq: 'Ekipi i {store}',
+    de: 'Ihr {store}-Team',
+    sr: 'Tim {store}',
   },
 
   // Field validation (class-validator). {field} is the request field's path.

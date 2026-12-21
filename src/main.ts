@@ -8,7 +8,10 @@ import { localizedValidationException } from './common/i18n/validation';
 import { setupSwagger } from './swagger';
 
 async function bootstrap() {
-  const app = await NestFactory.create<NestExpressApplication>(AppModule);
+  // rawBody: the Stripe webhook verifies its signature over the exact bytes.
+  const app = await NestFactory.create<NestExpressApplication>(AppModule, {
+    rawBody: true,
+  });
 
   // Uploaded images are shown by the dashboard, which is another origin;
   // helmet's default (same-origin) makes browsers block them there.
@@ -18,6 +21,8 @@ async function bootstrap() {
       .split(',')
       .map((origin) => origin.trim()),
     credentials: true,
+    // The dashboard reads the file name of downloads (invoice PDFs).
+    exposedHeaders: ['Content-Disposition'],
   });
   // Served via Nest's adapter: 'express' is not a direct dependency, so a
   // direct import fails under pnpm's strict node_modules layout.

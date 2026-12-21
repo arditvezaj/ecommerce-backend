@@ -1,5 +1,10 @@
 import { Type } from 'class-transformer';
+import { AddCartItemDto } from '../../cart/dto/cart.dto';
 import {
+  ArrayMaxSize,
+  ArrayNotEmpty,
+  IsArray,
+  IsEmail,
   IsOptional,
   IsString,
   IsUUID,
@@ -59,6 +64,56 @@ export class CheckoutDto {
   @ValidateNested()
   @Type(() => CheckoutAddressDto)
   shippingAddress?: CheckoutAddressDto;
+
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => CheckoutAddressDto)
+  billingAddress?: CheckoutAddressDto;
+
+  @IsUUID()
+  shippingMethodId!: string;
+
+  @IsUUID()
+  paymentMethodId!: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  couponCode?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(1000)
+  note?: string;
+}
+
+/** POST /store/checkout/guest: checkout without an account. */
+export class GuestCheckoutDto {
+  @IsEmail()
+  @MaxLength(254)
+  email!: string;
+
+  @IsString()
+  @MinLength(1)
+  @MaxLength(120)
+  name!: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(40)
+  phone?: string;
+
+  /** The cart kept on the device; same lines as POST /store/cart/merge. */
+  @IsArray()
+  @ArrayNotEmpty()
+  @ArrayMaxSize(100)
+  @ValidateNested({ each: true })
+  @Type(() => AddCartItemDto)
+  items!: AddCartItemDto[];
+
+  @ValidateNested()
+  @Type(() => CheckoutAddressDto)
+  shippingAddress!: CheckoutAddressDto;
 
   @IsOptional()
   @ValidateNested()

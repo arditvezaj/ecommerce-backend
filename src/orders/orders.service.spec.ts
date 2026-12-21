@@ -1,4 +1,4 @@
-import { ConflictException } from '@nestjs/common';
+import { BadGatewayException, ConflictException } from '@nestjs/common';
 import { OrdersService } from './orders.service';
 
 const baseOrder = (overrides: Record<string, unknown> = {}) => ({
@@ -78,13 +78,18 @@ const setup = (current: Record<string, unknown>) => {
   const audit = { write: jest.fn().mockResolvedValue({}) };
   const notifier = { notify: jest.fn().mockResolvedValue({}) };
   const staff = { notify: jest.fn().mockResolvedValue(undefined) };
+  const payments = {
+    refundPaidOrder: jest.fn().mockResolvedValue(null),
+    settleCancellation: jest.fn().mockResolvedValue({ refunded: false }),
+  };
   const service = new OrdersService(
     prisma as any,
     audit as any,
     notifier as any,
     staff as any,
+    payments as any,
   );
-  return { service, tx, audit, notifier, staff };
+  return { service, tx, prisma, audit, notifier, staff, payments };
 };
 
 // Orders placed through storefront checkout carry this marker; only they
@@ -312,5 +317,67 @@ describe('OrdersService', () => {
         }),
       }),
     );
+  });
+
+  describe('card payments (Stripe)', () => {
+    const stripePaid = {
+      paymentProvider: 'stripe',
+      paymentIntentId: 'pi_1',
+      paymentStatus: 'PAID',
+    };
+
+    it('refunds the card before marking the order refunded', async () => {
+      const { service, tx, payments } = setup(stripePaid);
+      payments.refundPaidOrder.mockResolvedValue({ refundId: 're_1' });
+      await service.refund('order-1', { reason: 'Damaged' }, 'manager-1', {});
+      expect(payments.refundPaidOrder).toHaveBeenCalledWith(
+        expect.objectContaining({ id: 'order-1', paymentIntentId: 'pi_1' }),
+      );
+      const data = tx.order.update.mock.calls[0][0].data;
+      expect(data.paymentStatus).toBe('REFUNDED');
+      expect(data.timeline.create.metadata).toMatchObject({
+        provider: 'stripe',
+        refundId: 're_1',
+      });
+    });
+
+    it('changes nothing when Stripe refuses the refund', async () => {
+      const { service, prisma, payments } = setup(stripePaid);
+      payments.refundPaidOrder.mockRejectedValue(new BadGatewayException());
+      await expect(
+        service.refund('order-1', {}, 'manager-1', {}),
+      ).rejects.toBeInstanceOf(BadGatewayException);
+      expect(prisma.$transaction).not.toHaveBeenCalled();
+    });
+
+    it('refunds the card when staff cancel a paid online order', async () => {
+      const { service, tx, payments } = setup(stripePaid);
+      payments.settleCancellation.mockResolvedValue({
+        refunded: true,
+        refundId: 're_2',
+      });
+      await service.cancel(
+        'order-1',
+        { reason: 'Out of stock' },
+        'worker-1',
+        {},
+      );
+      expect(payments.settleCancellation).toHaveBeenCalled();
+      expect(tx.order.update.mock.calls[0][0].data).toMatchObject({
+        status: 'CANCELLED',
+        paymentStatus: 'REFUNDED',
+      });
+    });
+
+    it('does not touch payments for other status changes', async () => {
+      const { service, payments } = setup({ paymentProvider: 'stripe' });
+      await service.updateStatus(
+        'order-1',
+        { status: 'processing' },
+        'worker-1',
+        {},
+      );
+      expect(payments.settleCancellation).not.toHaveBeenCalled();
+    });
   });
 });

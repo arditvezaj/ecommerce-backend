@@ -7,10 +7,17 @@ import {
   Post,
   Query,
   Req,
+  Res,
   UseGuards,
   ParseUUIDPipe,
 } from '@nestjs/common';
-import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
+import {
+  ApiBearerAuth,
+  ApiOkResponse,
+  ApiProduces,
+  ApiTags,
+} from '@nestjs/swagger';
+import type { Response } from 'express';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { RequirePermissions } from '../common/decorators/permissions.decorator';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
@@ -22,6 +29,8 @@ import {
   RefundRequestDto,
   UpdateOrderStatusDto,
 } from './dto/order.dto';
+import { InvoicesService } from '../store/invoices/invoices.service';
+import { sendPdf } from '../store/invoices/store-invoices.controller';
 import { OrdersService } from './orders.service';
 
 @ApiTags('orders')
@@ -29,7 +38,10 @@ import { OrdersService } from './orders.service';
 @UseGuards(JwtAuthGuard, PermissionsGuard)
 @Controller('orders')
 export class OrdersController {
-  constructor(private readonly orders: OrdersService) {}
+  constructor(
+    private readonly orders: OrdersService,
+    private readonly invoices: InvoicesService,
+  ) {}
 
   @Get()
   @RequirePermissions('orders', 'view')
@@ -41,6 +53,22 @@ export class OrdersController {
   @RequirePermissions('orders', 'view')
   get(@Param('id', ParseUUIDPipe) id: string) {
     return this.orders.get(id);
+  }
+
+  /**
+   * The invoice PDF the customer received, as an attachment named
+   * `invoice-<number>.pdf`. 404 when the order has no invoice (its `invoice`
+   * is null): staff downloads never issue a new one.
+   */
+  @Get(':id/invoice')
+  @RequirePermissions('orders', 'view')
+  @ApiProduces('application/pdf')
+  @ApiOkResponse({ description: 'Invoice PDF (attachment).' })
+  async invoice(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    return sendPdf(res, await this.invoices.renderIssued(id));
   }
 
   @Patch(':id/status')

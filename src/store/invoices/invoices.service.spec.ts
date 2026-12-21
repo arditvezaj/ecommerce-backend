@@ -187,4 +187,47 @@ describe('InvoicesService', () => {
       }
     });
   });
+
+  describe('renderIssued (staff download)', () => {
+    const withOrderLookup = (
+      prisma: ReturnType<typeof setup>['prisma'],
+      order: { id: string } | null,
+    ) => {
+      const findUnique = jest.fn().mockResolvedValue(order);
+      (prisma.order as Record<string, jest.Mock>).findUnique = findUnique;
+      return findUnique;
+    };
+
+    it('renders the invoice the order already has', async () => {
+      const { service, prisma } = setup();
+      prisma.invoice.findUnique.mockResolvedValue({ id: 'inv-1' });
+      const rendered = { filename: 'invoice-INV-000003.pdf' } as any;
+      const render = jest.spyOn(service, 'render').mockResolvedValue(rendered);
+      await expect(service.renderIssued(ORDER_ID)).resolves.toBe(rendered);
+      expect(render).toHaveBeenCalledWith(ORDER_ID);
+    });
+
+    it('never issues a new invoice: an order without one is a 404', async () => {
+      const { service, prisma, tx } = setup();
+      withOrderLookup(prisma, { id: ORDER_ID });
+      const render = jest.spyOn(service, 'render');
+      await expect(service.renderIssued(ORDER_ID)).rejects.toThrow(
+        'No invoice was issued for this order.',
+      );
+      expect(render).not.toHaveBeenCalled();
+      expect(prisma.$transaction).not.toHaveBeenCalled();
+      expect(tx.$queryRaw).not.toHaveBeenCalled();
+    });
+
+    it('reports a missing order as order-not-found', async () => {
+      const { service, prisma } = setup();
+      withOrderLookup(prisma, null);
+      await expect(service.renderIssued(ORDER_ID)).rejects.toBeInstanceOf(
+        NotFoundException,
+      );
+      await expect(service.renderIssued(ORDER_ID)).rejects.not.toThrow(
+        'No invoice was issued for this order.',
+      );
+    });
+  });
 });

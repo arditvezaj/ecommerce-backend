@@ -4,11 +4,13 @@ import { PassportModule } from '@nestjs/passport';
 import { AuditLogsModule } from '../audit-logs/audit-logs.module';
 import { AddressesController } from './addresses/addresses.controller';
 import { AddressesService } from './addresses/addresses.service';
+import { CustomerAuthCodesService } from './auth/customer-auth-codes.service';
 import { CustomerAuthController } from './auth/customer-auth.controller';
 import { CustomerAuthService } from './auth/customer-auth.service';
 import { CustomerJwtStrategy } from './auth/customer-jwt.strategy';
 import { CartController } from './cart/cart.controller';
 import { CartService } from './cart/cart.service';
+import { GuestCartController } from './cart/guest-cart.controller';
 import { PricingService } from './cart/pricing.service';
 import { CatalogController } from './catalog/catalog.controller';
 import { CatalogService } from './catalog/catalog.service';
@@ -26,6 +28,7 @@ import {
 } from './invoices/store-invoices.controller';
 import { StoreNotificationsController } from './notifications/store-notifications.controller';
 import { StoreNotificationsService } from './notifications/store-notifications.service';
+import { GuestOrdersController } from './orders/guest-orders.controller';
 import { StoreOrdersController } from './orders/store-orders.controller';
 import { StoreOrdersService } from './orders/store-orders.service';
 import { StoreReviewsController } from './reviews/store-reviews.controller';
@@ -43,8 +46,10 @@ import { WishlistService } from './wishlist/wishlist.service';
     CustomerAuthController,
     CatalogController,
     CartController,
+    GuestCartController,
     CheckoutController,
     StoreOrdersController,
+    GuestOrdersController,
     StoreInvoicesController,
     StoreInvoiceLinksController,
     AddressesController,
@@ -55,6 +60,7 @@ import { WishlistService } from './wishlist/wishlist.service';
   ],
   providers: [
     CustomerJwtStrategy,
+    CustomerAuthCodesService,
     CustomerAuthService,
     StoreSettingsService,
     CatalogService,
@@ -71,5 +77,7 @@ import { WishlistService } from './wishlist/wishlist.service';
     InvoicesService,
     OrderEmailService,
   ],
+  /** The dashboard's order invoice download (OrdersModule) reuses it. */
+  exports: [InvoicesService],
 })
 export class StoreModule {}

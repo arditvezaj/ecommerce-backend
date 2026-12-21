@@ -16,6 +16,7 @@ import {
 } from '../common/utils/pagination';
 import { resolveOrderBy } from '../common/utils/sort';
 import { applyStockDelta } from '../inventory/stock-ledger';
+import { OrderPaymentsService } from '../payments/order-payments.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { CustomerNotifierService } from '../push/customer-notifier.service';
 import { StaffNotifierService } from '../push/staff-notifier.service';
@@ -72,6 +73,7 @@ export class OrdersService {
     private readonly audit: AuditLogsService,
     @Optional() private readonly notifier?: CustomerNotifierService,
     @Optional() private readonly staff?: StaffNotifierService,
+    @Optional() private readonly payments?: OrderPaymentsService,
   ) {}
 
   async list(query: OrderQueryDto) {
@@ -116,6 +118,15 @@ export class OrdersService {
     const current = await this.load(id);
     this.assertTransition(current, status);
     const restock = status === 'CANCELLED';
+    // Cancelling an online order refunds its card payment (or voids the
+    // unpaid PaymentIntent) first; if Stripe refuses, nothing changes.
+    const settlement =
+      restock && this.payments
+        ? await this.payments.settleCancellation(current)
+        : {
+            refunded: false as boolean,
+            refundId: undefined as string | undefined,
+          };
 
     const order = await this.prisma.$transaction(async (tx) => {
       await this.claim(tx, current, status);
@@ -127,7 +138,12 @@ export class OrdersService {
         where: { id },
         data: {
           status,
-          ...(status === 'CANCELLED' ? CLEAR_REFUND_REQUEST : {}),
+          ...(status === 'CANCELLED'
+            ? { ...CLEAR_REFUND_REQUEST, paymentDueAt: null }
+            : {}),
+          ...(settlement.refunded
+            ? { paymentStatus: 'REFUNDED' as const }
+            : {}),
           fulfillmentStatus: status === 'DELIVERED' ? 'FULFILLED' : undefined,
           internalNotes: dto.internalNotes,
           timeline: {
@@ -135,7 +151,17 @@ export class OrdersService {
               status,
               note: dto.note,
               actorId,
-              metadata: restock ? { restocked: true } : {},
+              metadata: restock
+                ? {
+                    restocked: true,
+                    ...(settlement.refunded
+                      ? {
+                          refunded: true,
+                          refundId: settlement.refundId ?? null,
+                        }
+                      : {}),
+                  }
+                : {},
             },
           },
         },
@@ -185,6 +211,11 @@ export class OrdersService {
   ) {
     const current = await this.load(id);
     this.assertTransition(current, 'REFUNDED');
+    // Card payments are refunded through Stripe before anything changes
+    // here; a refusal leaves the order as it was (502 payment.refundFailed).
+    const stripeRefund = this.payments
+      ? await this.payments.refundPaidOrder(current)
+      : null;
     // A cancelled order was already restocked and is terminal, so reaching
     // this point means the items are still counted as sold.
     const order = await this.prisma.$transaction(async (tx) => {
@@ -202,7 +233,12 @@ export class OrdersService {
               status: 'REFUNDED',
               note: dto.reason ?? 'Order refunded.',
               actorId,
-              metadata: { restocked: true },
+              metadata: {
+                restocked: true,
+                ...(stripeRefund
+                  ? { provider: 'stripe', refundId: stripeRefund.refundId }
+                  : {}),
+              },
             },
           },
         },
@@ -519,6 +555,9 @@ export class OrdersService {
             { number: search },
             { customer: { name: search } },
             { customer: { email: search } },
+            // Guest-checkout orders have no customer; their buyer is stored on the order.
+            { guestName: search },
+            { guestEmail: search },
           ]
         : undefined,
     };

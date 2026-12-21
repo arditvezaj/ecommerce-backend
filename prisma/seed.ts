@@ -343,12 +343,14 @@ async function seedCustomers(passwordHash: string) {
     const hasPassword = demo || chance(0.85);
     const customer = await prisma.customer.upsert({
       where: { email },
-      update: demo ? { passwordHash, status: 'ACTIVE', createdAt } : {},
+      // Seeded customers count as having confirmed their email.
+      update: demo ? { passwordHash, status: 'ACTIVE', createdAt, emailVerifiedAt: createdAt } : {},
       create: {
         email,
         name,
         phone,
         status,
+        emailVerifiedAt: createdAt,
         passwordHash: hasPassword ? passwordHash : null,
         avatarUrl: chance(0.6) ? `https://i.pravatar.cc/200?u=${email}` : null,
         createdAt,
