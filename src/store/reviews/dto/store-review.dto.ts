@@ -1,8 +1,11 @@
 import { Type } from 'class-transformer';
 import {
+  ArrayMaxSize,
+  IsArray,
   IsInt,
   IsOptional,
   IsString,
+  IsUrl,
   Max,
   MaxLength,
   Min,
@@ -28,6 +31,13 @@ export class CreateStoreReviewDto {
   @MinLength(1)
   @MaxLength(5000)
   comment!: string;
+
+  /** URLs from POST /store/uploads/images. */
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(5)
+  @IsUrl({ require_tld: false }, { each: true })
+  images?: string[];
 }
 
 export class MyReviewsQueryDto extends PaginationQueryDto {}

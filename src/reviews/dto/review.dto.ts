@@ -8,6 +8,7 @@ import {
   IsString,
   IsUUID,
   Max,
+  MaxLength,
   Min,
 } from 'class-validator';
 import { Alias } from '../../common/decorators/alias.decorator';
@@ -83,6 +84,13 @@ export class UpdateReviewDto extends PartialType(CreateReviewDto) {}
 export class ReviewStatusDto {
   @IsIn(REVIEW_STATUSES)
   status!: string;
+}
+
+export class ReviewReplyDto {
+  /** Public answer from the store; empty removes it. */
+  @IsString()
+  @MaxLength(2000)
+  reply!: string;
 }
 
 export class BulkReviewStatusDto extends BulkIdsDto {

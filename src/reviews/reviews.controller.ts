@@ -3,6 +3,7 @@ import {
   Controller,
   Delete,
   Get,
+  HttpCode,
   Param,
   Patch,
   Post,
@@ -16,12 +17,14 @@ import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { RequirePermissions } from '../common/decorators/permissions.decorator';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { PermissionsGuard } from '../common/guards/permissions.guard';
+import { auditFrom } from '../common/request-audit';
 import type { AuthenticatedUser, RequestWithContext } from '../common/types';
 import {
   BulkReviewIdsDto,
   BulkReviewStatusDto,
   CreateReviewDto,
   ReviewQueryDto,
+  ReviewReplyDto,
   ReviewStatusDto,
   UpdateReviewDto,
 } from './dto/review.dto';
@@ -102,6 +105,17 @@ export class ReviewsController {
       requestId: req.requestId,
       ip: req.ip,
     });
+  }
+
+  @Post(':id/reply')
+  @HttpCode(200)
+  @RequirePermissions('reviews', 'update')
+  reply(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: ReviewReplyDto,
+    @Req() req: RequestWithContext,
+  ) {
+    return this.reviews.reply(id, dto.reply, auditFrom(req));
   }
 
   @Post('bulk-status')

@@ -1,5 +1,6 @@
 import { ConflictException, Injectable } from '@nestjs/common';
 import { collectionResponse, toSkipTake } from '../../common/utils/pagination';
+import { StorageService } from '../../common/storage/storage.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { CatalogService } from '../catalog/catalog.service';
 import { presentPublicReview } from '../common/store-presenters';
@@ -15,6 +16,7 @@ export class StoreReviewsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly catalog: CatalogService,
+    private readonly storage: StorageService,
   ) {}
 
   async create(
@@ -39,6 +41,7 @@ export class StoreReviewsService {
         rating: dto.rating,
         title: dto.title?.trim() || undefined,
         content: dto.comment.trim(),
+        images: this.storage.assertUploaded(dto.images),
         status: 'PENDING',
       },
       include: { product: { select: { name: true } } },
