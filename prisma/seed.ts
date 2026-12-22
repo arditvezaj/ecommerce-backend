@@ -1041,6 +1041,10 @@ async function seedHistory(ctx: {
 // ------------------------------------------------------------------- main
 
 async function main() {
+  // Demo accounts all use a public password: never create them in production.
+  if (process.env.NODE_ENV === 'production') {
+    throw new Error('The demo seed does not run in production. Use: node dist/scripts/bootstrap.js');
+  }
   const passwordHash = await argon2.hash('password123');
   const roleByName = await seedRoles();
   const users = await seedStaff(roleByName, passwordHash);

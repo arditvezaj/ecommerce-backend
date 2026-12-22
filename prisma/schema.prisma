@@ -35,6 +35,7 @@ enum StockMovementType {
   SALE
   RETURN
   RESTOCK
+  TRANSFER
 }
 
 enum OrderStatus {
@@ -51,6 +52,7 @@ enum PaymentStatus {
   PAID
   FAILED
   REFUNDED
+  PARTIALLY_REFUNDED
 }
 
 enum FulfillmentStatus {
@@ -135,6 +137,15 @@ model User {
   staffDevices        StaffDevicePushToken[]
   createdAt           DateTime                 @default(now())
   updatedAt           DateTime                 @updatedAt
+  /// TOTP two-factor login: secret encrypted with a key derived from the JWT secret.
+  totpSecret          String?
+  totpEnabledAt       DateTime?
+  /// Last accepted time step, so a code cannot be used twice.
+  totpLastStep        Int?
+  /// SHA-256 hashes of unused recovery codes.
+  recoveryCodes       String[]                 @default([])
+  passwordResets      UserPasswordReset[]
+  assignedOrders      Order[]                  @relation("OrderAssignee")
 }
 
 model UserPermissionOverride {
@@ -171,6 +182,8 @@ model RefreshToken {
   createdByIp       String?
   userAgent         String?
   createdAt         DateTime  @default(now())
+
+  @@index([userId])
 }
 
 model Category {
@@ -187,6 +200,10 @@ model Category {
   products     Product[]
   createdAt    DateTime   @default(now())
   updatedAt    DateTime   @updatedAt
+  /// Localized copy keyed by language, e.g. { "de": { "name": "…", "description": "…" } }.
+  translations Json?
+
+  @@index([parentId])
 }
 
 model Brand {
@@ -235,6 +252,18 @@ model Product {
   wishlistItems     WishlistItem[]
   createdAt         DateTime            @default(now())
   updatedAt         DateTime            @updatedAt
+  barcode           String?             @unique
+  weightGrams       Int?
+  /// Which kind of tax rule applies when settings.taxMode is DESTINATION.
+  taxClass          String              @default("standard")
+  /// Localized copy keyed by language: name, shortDescription, description, seoTitle, seoDescription.
+  translations      Json?
+  stockAlerts       StockAlert[]
+  views             ProductView[]
+
+  @@index([status, categoryId])
+  @@index([status, brandId])
+  @@index([status, createdAt])
 }
 
 model ProductVariant {
@@ -251,6 +280,10 @@ model ProductVariant {
   cartItems      CartItem[]
   createdAt      DateTime        @default(now())
   updatedAt      DateTime        @updatedAt
+  barcode        String?         @unique
+  stockAlerts    StockAlert[]
+
+  @@index([productId])
 }
 
 model ProductImage {
@@ -261,6 +294,8 @@ model ProductImage {
   alt       String?
   position  Int      @default(0)
   createdAt DateTime @default(now())
+
+  @@index([productId])
 }
 
 model Warehouse {
@@ -292,6 +327,8 @@ model InventoryItem {
   updatedAt   DateTime        @updatedAt
 
   @@unique([productId, variantId, warehouseId])
+  @@index([warehouseId])
+  @@index([variantId])
 }
 
 model StockMovement {
@@ -310,6 +347,10 @@ model StockMovement {
   note            String?
   actorId         String?           @db.Uuid
   createdAt       DateTime          @default(now())
+
+  @@index([inventoryItemId, createdAt])
+  @@index([productId, createdAt])
+  @@index([createdAt])
 }
 
 model Customer {
@@ -336,6 +377,23 @@ model Customer {
   reviews          Review[]
   createdAt        DateTime               @default(now())
   updatedAt        DateTime               @updatedAt
+  /// Consent to promotional messages (cart reminders, price drops); null = no consent.
+  marketingOptInAt DateTime?
+  termsAcceptedAt  DateTime?
+  termsVersion     Int?
+  loyaltyPoints    Int                    @default(0)
+  referralCode     String?                @unique
+  referredById     String?                @db.Uuid
+  cartReminderAt   DateTime?
+  identities       CustomerIdentity[]
+  stockAlerts      StockAlert[]
+  productViews     ProductView[]
+  loyaltyEntries   LoyaltyTransaction[]
+  returns          ReturnRequest[]
+  tickets          SupportTicket[]
+
+  @@index([referredById])
+  @@index([createdAt])
 }
 
 model CustomerRefreshToken {
@@ -411,6 +469,7 @@ model CartItem {
   updatedAt  DateTime        @updatedAt
 
   @@index([customerId])
+  @@index([updatedAt])
 }
 
 model WishlistItem {
@@ -503,10 +562,41 @@ model Order {
   emailJobs            EmailJob[]
   createdAt            DateTime             @default(now())
   updatedAt            DateTime             @updatedAt
+  /// "store" (app), "staff" (phone order).
+  source               String               @default("store")
+  /// Set at checkout when the total reaches settings.orderApprovalThreshold.
+  requiresApproval     Boolean              @default(false)
+  approvedAt           DateTime?
+  approvedById         String?              @db.Uuid
+  assignedToId         String?              @db.Uuid
+  assignedTo           User?                @relation("OrderAssignee", fields: [assignedToId], references: [id], onDelete: SetNull)
+  deliveredAt          DateTime?
+  /// Reference of an offline payment recorded by staff (receipt, bank transfer).
+  paymentReference     String?
+  /// Everything refunded so far, to card, cash and gift card together.
+  refundedTotal        Decimal              @default(0) @db.Decimal(12, 2)
+  giftCardId           String?              @db.Uuid
+  giftCard             GiftCard?            @relation(fields: [giftCardId], references: [id])
+  /// Part of grandTotal paid by gift card; the rest is what the buyer pays.
+  giftCardTotal        Decimal              @default(0) @db.Decimal(12, 2)
+  loyaltyPointsUsed    Int                  @default(0)
+  /// Included in discountTotal.
+  loyaltyDiscount      Decimal              @default(0) @db.Decimal(12, 2)
+  /// Stripe dispute status (needs_response, won, lost…), null when never disputed.
+  disputeStatus        String?
+  disputedAt           DateTime?
+  shipments            Shipment[]
+  returns              ReturnRequest[]
+  refunds              Refund[]
+  couponRedemption     CouponRedemption?
 
   @@index([refundRequestedAt])
   @@index([guestEmail])
   @@index([paymentProvider, paymentStatus, paymentDueAt])
+  @@index([customerId, createdAt])
+  @@index([status, createdAt])
+  @@index([createdAt])
+  @@index([assignedToId])
 }
 
 /// Payment provider webhook events already applied, so a redelivered event is a no-op.
@@ -519,19 +609,31 @@ model PaymentWebhookEvent {
 }
 
 model OrderItem {
-  id         String          @id @default(uuid()) @db.Uuid
-  orderId    String          @db.Uuid
-  order      Order           @relation(fields: [orderId], references: [id], onDelete: Cascade)
-  productId  String?         @db.Uuid
-  product    Product?        @relation(fields: [productId], references: [id])
-  variantId  String?         @db.Uuid
-  variant    ProductVariant? @relation(fields: [variantId], references: [id])
-  name       String
-  sku        String
-  quantity   Int
-  unitPrice  Decimal         @db.Decimal(12, 2)
-  taxRate    Decimal         @default(0) @db.Decimal(5, 2)
-  totalPrice Decimal         @db.Decimal(12, 2)
+  id                String          @id @default(uuid()) @db.Uuid
+  orderId           String          @db.Uuid
+  order             Order           @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  productId         String?         @db.Uuid
+  product           Product?        @relation(fields: [productId], references: [id])
+  variantId         String?         @db.Uuid
+  variant           ProductVariant? @relation(fields: [variantId], references: [id])
+  name              String
+  sku               String
+  quantity          Int
+  unitPrice         Decimal         @db.Decimal(12, 2)
+  taxRate           Decimal         @default(0) @db.Decimal(5, 2)
+  totalPrice        Decimal         @db.Decimal(12, 2)
+  /// Cost per unit when sold, for profit reports.
+  costPrice         Decimal?        @db.Decimal(12, 2)
+  /// This line's share of the order discount.
+  discountTotal     Decimal         @default(0) @db.Decimal(12, 2)
+  shippedQuantity   Int             @default(0)
+  refundedQuantity  Int             @default(0)
+  restockedQuantity Int             @default(0)
+  shipmentItems     ShipmentItem[]
+  returnItems       ReturnItem[]
+
+  @@index([orderId])
+  @@index([productId])
 }
 
 model OrderTimelineEvent {
@@ -543,6 +645,8 @@ model OrderTimelineEvent {
   actorId   String?  @db.Uuid
   metadata  Json     @default("{}")
   createdAt DateTime @default(now())
+
+  @@index([orderId, createdAt])
 }
 
 /// One invoice per order. The number is assigned once, from a gapless counter
@@ -596,20 +700,27 @@ model EmailJob {
 }
 
 model Coupon {
-  id                String     @id @default(uuid()) @db.Uuid
-  code              String     @unique
+  id                String             @id @default(uuid()) @db.Uuid
+  code              String             @unique
   name              String
   description       String?
-  minimumOrderValue Decimal?   @db.Decimal(12, 2)
+  minimumOrderValue Decimal?           @db.Decimal(12, 2)
   type              CouponType
-  value             Decimal    @db.Decimal(12, 2)
-  active            Boolean    @default(true)
+  value             Decimal            @db.Decimal(12, 2)
+  active            Boolean            @default(true)
   startsAt          DateTime?
   endsAt            DateTime?
   usageLimit        Int?
-  usageCount        Int        @default(0)
-  createdAt         DateTime   @default(now())
-  updatedAt         DateTime   @updatedAt
+  usageCount        Int                @default(0)
+  createdAt         DateTime           @default(now())
+  updatedAt         DateTime           @updatedAt
+  /// Uses allowed per customer (or guest email); null = unlimited.
+  perCustomerLimit  Int?
+  firstOrderOnly    Boolean            @default(false)
+  /// Discount only these products / categories (with subcategories); both empty = everything.
+  productIds        String[]           @default([])
+  categoryIds       String[]           @default([])
+  redemptions       CouponRedemption[]
 }
 
 /// Home-screen banner in the mobile app: deals, seasonal sales, giveaways.
@@ -657,6 +768,13 @@ model Review {
   moderatedAt   DateTime?
   createdAt     DateTime     @default(now())
   updatedAt     DateTime     @updatedAt
+  images        String[]     @default([])
+  reply         String?
+  repliedAt     DateTime?
+  repliedById   String?      @db.Uuid
+
+  @@index([productId, status])
+  @@index([customerId])
 }
 
 model Notification {
@@ -676,6 +794,10 @@ model Notification {
   readAt        DateTime?
   createdAt     DateTime           @default(now())
   updatedAt     DateTime           @updatedAt
+
+  @@index([customerId, createdAt])
+  @@index([userId, createdAt])
+  @@index([createdAt])
 }
 
 model AuditLog {
@@ -689,6 +811,9 @@ model AuditLog {
   ip          String?
   requestId   String?
   createdAt   DateTime @default(now())
+
+  @@index([createdAt])
+  @@index([module, createdAt])
 }
 
 model AppSettings {
@@ -714,6 +839,20 @@ model AppSettings {
   metadata               Json       @default("{}")
   createdAt              DateTime   @default(now())
   updatedAt              DateTime   @updatedAt
+  /// PRODUCT: each product's own taxRate. DESTINATION: tax rules by delivery country.
+  taxMode                String     @default("PRODUCT")
+  lowStockDigestSentAt   DateTime?
+  /// Days after delivery a customer may request a return; 0 turns returns off.
+  returnWindowDays       Int        @default(14)
+  abandonedCartHours     Int        @default(24)
+  abandonedCartEnabled   Boolean    @default(false)
+  loyaltyEnabled         Boolean    @default(false)
+  /// Points earned per whole currency unit paid for goods.
+  loyaltyPointsPerUnit   Int        @default(1)
+  /// Money value of one point when redeemed.
+  loyaltyPointValue      Decimal    @default(0.01) @db.Decimal(8, 4)
+  /// Points for both sides once a referred customer's first order is delivered and paid.
+  referralPoints         Int        @default(0)
 }
 
 model TaxRule {
@@ -726,19 +865,23 @@ model TaxRule {
   active    Boolean  @default(true)
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+  /// "standard", "reduced"…: matched with Product.taxClass.
+  taxClass  String   @default("standard")
 }
 
 model ShippingMethod {
-  id            String   @id @default(uuid()) @db.Uuid
+  id            String         @id @default(uuid()) @db.Uuid
   name          String
-  code          String   @unique
-  active        Boolean  @default(true)
-  baseRate      Decimal  @db.Decimal(12, 2)
+  code          String         @unique
+  active        Boolean        @default(true)
+  baseRate      Decimal        @db.Decimal(12, 2)
   estimatedDays String?
   description   String?
-  rules         Json     @default("{}")
-  createdAt     DateTime @default(now())
-  updatedAt     DateTime @updatedAt
+  rules         Json           @default("{}")
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+  /// With rates, the method is offered only where one matches; without, baseRate applies everywhere.
+  rates         ShippingRate[]
 }
 
 model PaymentMethod {
@@ -764,4 +907,457 @@ model MediaAsset {
   uploadedById String?  @db.Uuid
   uploadedBy   User?    @relation(fields: [uploadedById], references: [id])
   createdAt    DateTime @default(now())
+}
+
+model UserPasswordReset {
+  id        String    @id @default(uuid()) @db.Uuid
+  userId    String    @db.Uuid
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  /// SHA-256 of the emailed link token.
+  tokenHash String    @unique
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([userId])
+}
+
+/// Last run of each background job; claimed with a conditional update, so
+/// only one API instance runs a job at a time.
+model ScheduledJob {
+  name      String   @id
+  lastRunAt DateTime
+}
+
+enum ShipmentStatus {
+  SHIPPED
+  DELIVERED
+  FAILED
+}
+
+model Shipment {
+  id             String         @id @default(uuid()) @db.Uuid
+  orderId        String         @db.Uuid
+  order          Order          @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  carrier        String?
+  trackingNumber String?
+  trackingUrl    String?
+  status         ShipmentStatus @default(SHIPPED)
+  note           String?
+  createdById    String?        @db.Uuid
+  shippedAt      DateTime       @default(now())
+  deliveredAt    DateTime?
+  items          ShipmentItem[]
+  updatedAt      DateTime       @updatedAt
+
+  @@index([orderId])
+  @@index([trackingNumber])
+}
+
+model ShipmentItem {
+  id          String    @id @default(uuid()) @db.Uuid
+  shipmentId  String    @db.Uuid
+  shipment    Shipment  @relation(fields: [shipmentId], references: [id], onDelete: Cascade)
+  orderItemId String    @db.Uuid
+  orderItem   OrderItem @relation(fields: [orderItemId], references: [id], onDelete: Cascade)
+  quantity    Int
+
+  @@index([shipmentId])
+  @@index([orderItemId])
+}
+
+enum ReturnStatus {
+  REQUESTED
+  APPROVED
+  REJECTED
+  RECEIVED
+  REFUNDED
+  CANCELLED
+}
+
+model ReturnRequest {
+  id          String       @id @default(uuid()) @db.Uuid
+  number      String       @unique
+  orderId     String       @db.Uuid
+  order       Order        @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  customerId  String?      @db.Uuid
+  customer    Customer?    @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  status      ReturnStatus @default(REQUESTED)
+  /// damaged, wrong_item, not_as_described, changed_mind, other
+  reason      String
+  comment     String?
+  photos      String[]     @default([])
+  /// Message from staff to the customer (instructions or why it was rejected).
+  staffNote   String?
+  decidedById String?      @db.Uuid
+  decidedAt   DateTime?
+  receivedAt  DateTime?
+  items       ReturnItem[]
+  refunds     Refund[]
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+
+  @@index([orderId])
+  @@index([customerId])
+  @@index([status, createdAt])
+}
+
+model ReturnItem {
+  id          String        @id @default(uuid()) @db.Uuid
+  returnId    String        @db.Uuid
+  return      ReturnRequest @relation(fields: [returnId], references: [id], onDelete: Cascade)
+  orderItemId String        @db.Uuid
+  orderItem   OrderItem     @relation(fields: [orderItemId], references: [id], onDelete: Cascade)
+  quantity    Int
+
+  @@index([returnId])
+  @@index([orderItemId])
+}
+
+enum RefundStatus {
+  PENDING
+  SUCCEEDED
+  FAILED
+}
+
+/// One refund of an order, full or partial, with its credit note.
+model Refund {
+  id               String         @id @default(uuid()) @db.Uuid
+  orderId          String         @db.Uuid
+  order            Order          @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  returnRequestId  String?        @db.Uuid
+  returnRequest    ReturnRequest? @relation(fields: [returnRequestId], references: [id], onDelete: SetNull)
+  status           RefundStatus   @default(PENDING)
+  /// paymentAmount + giftCardAmount.
+  amount           Decimal        @db.Decimal(12, 2)
+  /// Back to the card (Stripe) or in cash / by transfer.
+  paymentAmount    Decimal        @db.Decimal(12, 2)
+  giftCardAmount   Decimal        @default(0) @db.Decimal(12, 2)
+  /// "stripe" or "offline".
+  provider         String
+  providerRefundId String?        @unique
+  reason           String?
+  /// [{ orderItemId, name, sku, quantity, amount }]
+  items            Json           @default("[]")
+  creditNoteNumber String?        @unique
+  createdById      String?        @db.Uuid
+  createdAt        DateTime       @default(now())
+  completedAt      DateTime?
+
+  @@index([orderId])
+  @@index([completedAt])
+}
+
+model ShippingZone {
+  id        String         @id @default(uuid()) @db.Uuid
+  name      String
+  /// ISO country codes, e.g. ["XK"].
+  countries String[]
+  /// Optional city names; empty = the whole country. City zones win over country zones.
+  cities    String[]       @default([])
+  active    Boolean        @default(true)
+  rates     ShippingRate[]
+  createdAt DateTime       @default(now())
+  updatedAt DateTime       @updatedAt
+}
+
+model ShippingRate {
+  id               String         @id @default(uuid()) @db.Uuid
+  zoneId           String         @db.Uuid
+  zone             ShippingZone   @relation(fields: [zoneId], references: [id], onDelete: Cascade)
+  shippingMethodId String         @db.Uuid
+  shippingMethod   ShippingMethod @relation(fields: [shippingMethodId], references: [id], onDelete: Cascade)
+  price            Decimal        @db.Decimal(12, 2)
+  minWeightGrams   Int            @default(0)
+  /// Exclusive upper limit; null = no limit.
+  maxWeightGrams   Int?
+  estimatedDays    String?
+
+  @@index([zoneId])
+  @@index([shippingMethodId])
+}
+
+model CouponRedemption {
+  id         String   @id @default(uuid()) @db.Uuid
+  couponId   String   @db.Uuid
+  coupon     Coupon   @relation(fields: [couponId], references: [id], onDelete: Cascade)
+  orderId    String   @unique @db.Uuid
+  order      Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  customerId String?  @db.Uuid
+  email      String
+  createdAt  DateTime @default(now())
+
+  @@index([couponId, email])
+  @@index([couponId, customerId])
+}
+
+model GiftCard {
+  id             String                @id @default(uuid()) @db.Uuid
+  /// SHA-256 of the code; the code itself is shown once.
+  codeHash       String                @unique
+  last4          String
+  initialBalance Decimal               @db.Decimal(12, 2)
+  balance        Decimal               @db.Decimal(12, 2)
+  active         Boolean               @default(true)
+  expiresAt      DateTime?
+  recipientEmail String?
+  recipientName  String?
+  message        String?
+  createdById    String?               @db.Uuid
+  transactions   GiftCardTransaction[]
+  orders         Order[]
+  createdAt      DateTime              @default(now())
+  updatedAt      DateTime              @updatedAt
+}
+
+model GiftCardTransaction {
+  id         String   @id @default(uuid()) @db.Uuid
+  giftCardId String   @db.Uuid
+  giftCard   GiftCard @relation(fields: [giftCardId], references: [id], onDelete: Cascade)
+  orderId    String?  @db.Uuid
+  /// Negative when spent.
+  amount     Decimal  @db.Decimal(12, 2)
+  note       String?
+  createdAt  DateTime @default(now())
+
+  @@index([giftCardId])
+}
+
+model LoyaltyTransaction {
+  id         String   @id @default(uuid()) @db.Uuid
+  customerId String   @db.Uuid
+  customer   Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  orderId    String?  @db.Uuid
+  /// earn, redeem, return, reverse, referral, adjust
+  type       String
+  points     Int
+  note       String?
+  /// Makes each award or reversal happen once, e.g. "earn:<orderId>".
+  key        String   @unique
+  createdAt  DateTime @default(now())
+
+  @@index([customerId, createdAt])
+  @@index([orderId])
+}
+
+model CustomerIdentity {
+  id         String   @id @default(uuid()) @db.Uuid
+  customerId String   @db.Uuid
+  customer   Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  /// "google" or "apple"
+  provider   String
+  subject    String
+  createdAt  DateTime @default(now())
+
+  @@unique([provider, subject])
+  @@index([customerId])
+}
+
+enum StockAlertType {
+  BACK_IN_STOCK
+  PRICE_DROP
+}
+
+model StockAlert {
+  id         String          @id @default(uuid()) @db.Uuid
+  customerId String          @db.Uuid
+  customer   Customer        @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  productId  String          @db.Uuid
+  product    Product         @relation(fields: [productId], references: [id], onDelete: Cascade)
+  variantId  String?         @db.Uuid
+  variant    ProductVariant? @relation(fields: [variantId], references: [id], onDelete: Cascade)
+  type       StockAlertType
+  /// Price when the customer asked; a price-drop alert fires below it.
+  price      Decimal         @db.Decimal(12, 2)
+  notifiedAt DateTime?
+  createdAt  DateTime        @default(now())
+
+  @@index([customerId])
+  @@index([notifiedAt, type])
+  @@index([productId])
+}
+
+model ProductView {
+  id         String   @id @default(uuid()) @db.Uuid
+  customerId String   @db.Uuid
+  customer   Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  productId  String   @db.Uuid
+  product    Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+  viewedAt   DateTime @default(now())
+
+  @@unique([customerId, productId])
+  @@index([customerId, viewedAt])
+}
+
+model Supplier {
+  id             String          @id @default(uuid()) @db.Uuid
+  name           String
+  contactName    String?
+  email          String?
+  phone          String?
+  address        String?
+  taxNumber      String?
+  notes          String?
+  active         Boolean         @default(true)
+  purchaseOrders PurchaseOrder[]
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
+}
+
+enum PurchaseOrderStatus {
+  DRAFT
+  ORDERED
+  PARTIALLY_RECEIVED
+  RECEIVED
+  CANCELLED
+}
+
+model PurchaseOrder {
+  id          String              @id @default(uuid()) @db.Uuid
+  number      String              @unique
+  supplierId  String              @db.Uuid
+  supplier    Supplier            @relation(fields: [supplierId], references: [id], onDelete: Restrict)
+  warehouseId String              @db.Uuid
+  status      PurchaseOrderStatus @default(DRAFT)
+  expectedAt  DateTime?
+  notes       String?
+  createdById String?             @db.Uuid
+  orderedAt   DateTime?
+  receivedAt  DateTime?
+  items       PurchaseOrderItem[]
+  createdAt   DateTime            @default(now())
+  updatedAt   DateTime            @updatedAt
+
+  @@index([supplierId])
+  @@index([status, createdAt])
+}
+
+model PurchaseOrderItem {
+  id               String        @id @default(uuid()) @db.Uuid
+  purchaseOrderId  String        @db.Uuid
+  purchaseOrder    PurchaseOrder @relation(fields: [purchaseOrderId], references: [id], onDelete: Cascade)
+  /// No relation: the line keeps its name and SKU if the product is deleted.
+  productId        String        @db.Uuid
+  variantId        String?       @db.Uuid
+  name             String
+  sku              String
+  quantity         Int
+  receivedQuantity Int           @default(0)
+  unitCost         Decimal       @db.Decimal(12, 2)
+
+  @@index([purchaseOrderId])
+}
+
+/// Stock moved between warehouses; applied at once, total stock is unchanged.
+model StockTransfer {
+  id              String   @id @default(uuid()) @db.Uuid
+  number          String   @unique
+  fromWarehouseId String   @db.Uuid
+  toWarehouseId   String   @db.Uuid
+  /// [{ productId, variantId, name, sku, quantity }]
+  items           Json
+  note            String?
+  createdById     String?  @db.Uuid
+  createdAt       DateTime @default(now())
+
+  @@index([createdAt])
+}
+
+enum StocktakeStatus {
+  OPEN
+  COMPLETED
+  CANCELLED
+}
+
+model Stocktake {
+  id          String          @id @default(uuid()) @db.Uuid
+  number      String          @unique
+  warehouseId String          @db.Uuid
+  status      StocktakeStatus @default(OPEN)
+  note        String?
+  createdById String?         @db.Uuid
+  completedAt DateTime?
+  items       StocktakeItem[]
+  createdAt   DateTime        @default(now())
+
+  @@index([status, createdAt])
+}
+
+model StocktakeItem {
+  id              String    @id @default(uuid()) @db.Uuid
+  stocktakeId     String    @db.Uuid
+  stocktake       Stocktake @relation(fields: [stocktakeId], references: [id], onDelete: Cascade)
+  inventoryItemId String    @db.Uuid
+  name            String
+  sku             String
+  /// Quantity on record when the line was counted.
+  expected        Int
+  counted         Int?
+
+  @@unique([stocktakeId, inventoryItemId])
+}
+
+enum TicketStatus {
+  OPEN
+  WAITING_CUSTOMER
+  CLOSED
+}
+
+model SupportTicket {
+  id           String           @id @default(uuid()) @db.Uuid
+  number       String           @unique
+  customerId   String           @db.Uuid
+  customer     Customer         @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  orderId      String?          @db.Uuid
+  subject      String
+  status       TicketStatus     @default(OPEN)
+  assignedToId String?          @db.Uuid
+  messages     SupportMessage[]
+  createdAt    DateTime         @default(now())
+  updatedAt    DateTime         @updatedAt
+
+  @@index([customerId, updatedAt])
+  @@index([status, updatedAt])
+}
+
+model SupportMessage {
+  id        String        @id @default(uuid()) @db.Uuid
+  ticketId  String        @db.Uuid
+  ticket    SupportTicket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  /// Null when written by the customer.
+  staffId   String?       @db.Uuid
+  staffName String?
+  body      String
+  images    String[]      @default([])
+  createdAt DateTime      @default(now())
+
+  @@index([ticketId, createdAt])
+}
+
+model FaqItem {
+  id           String   @id @default(uuid()) @db.Uuid
+  question     String
+  answer       String
+  topic        String?
+  /// { "de": { "question": "…", "answer": "…", "topic": "…" } }
+  translations Json?
+  displayOrder Int      @default(0)
+  active       Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+}
+
+/// Legal and information pages: terms, privacy, returns…
+model ContentPage {
+  id           String    @id @default(uuid()) @db.Uuid
+  slug         String    @unique
+  title        String
+  /// Markdown.
+  body         String
+  translations Json?
+  /// Raised on every published change, so consent can name the version accepted.
+  version      Int       @default(1)
+  publishedAt  DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
 }
