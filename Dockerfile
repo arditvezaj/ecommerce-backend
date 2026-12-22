@@ -17,6 +17,7 @@ COPY --from=build --chown=node:node /app/node_modules ./node_modules
 COPY --from=build --chown=node:node /app/dist ./dist
 COPY --from=build --chown=node:node /app/prisma ./prisma
 COPY --chown=node:node package.json pnpm-workspace.yaml prisma.config.ts ./
+COPY --chown=node:node scripts/predeploy.sh ./scripts/predeploy.sh
 RUN mkdir -p uploads && chown node:node uploads
 USER node
 EXPOSE 4000

@@ -59,4 +59,5 @@ report.[0-9]*.[0-9]*.[0-9]*.[0-9]*.json
 
 # Production secrets and database dumps
 .env.production
+.env.cloud*
 /backups
