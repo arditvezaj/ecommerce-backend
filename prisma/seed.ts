@@ -1,7 +1,13 @@
 import * as argon2 from 'argon2';
 import { copyFileSync, mkdirSync } from 'fs';
 import { join } from 'path';
-import { Prisma, PrismaClient, type User, type UserStatus, type Warehouse } from '@prisma/client';
+import {
+  Prisma,
+  PrismaClient,
+  type User,
+  type UserStatus,
+  type Warehouse,
+} from '@prisma/client';
 import { ROLE_PERMISSION_MATRIX } from '../src/permissions/permissions.constants';
 import {
   BRANDS,
@@ -68,8 +74,10 @@ function mulberry32(seed: number) {
 }
 const rand = mulberry32(20261215);
 const chance = (p: number) => rand() < p;
-const int = (min: number, max: number) => min + Math.floor(rand() * (max - min + 1));
-const pick = <T>(items: readonly T[]): T => items[Math.floor(rand() * items.length)];
+const int = (min: number, max: number) =>
+  min + Math.floor(rand() * (max - min + 1));
+const pick = <T>(items: readonly T[]): T =>
+  items[Math.floor(rand() * items.length)];
 function weighted<T>(items: readonly T[], weight: (item: T) => number): T {
   const total = items.reduce((sum, item) => sum + weight(item), 0);
   let roll = rand() * total;
@@ -97,7 +105,9 @@ const slugify = (value: string) =>
 const image = (seed: string, w = 800, h = 800) =>
   `https://picsum.photos/seed/${seed}/${w}/${h}`;
 const staffEmails = (...roles: string[]): string[] =>
-  STAFF.filter((member) => roles.includes(member.role) && !('status' in member)).map((member) => member.email);
+  STAFF.filter(
+    (member) => roles.includes(member.role) && !('status' in member),
+  ).map((member) => member.email);
 
 /**
  * Copies the AG Market logo (prisma/assets) into the uploads folder the API
@@ -106,9 +116,15 @@ const staffEmails = (...roles: string[]): string[] =>
 function installStoreLogo() {
   const dir = process.env.UPLOAD_DIR ?? 'uploads';
   const prefix = process.env.UPLOAD_URL_PREFIX ?? '/uploads';
-  const base = (process.env.PUBLIC_BASE_URL ?? 'http://localhost:4000').replace(/\/+$/, '');
+  const base = (process.env.PUBLIC_BASE_URL ?? 'http://localhost:4000').replace(
+    /\/+$/,
+    '',
+  );
   mkdirSync(join(dir, 'brand'), { recursive: true });
-  copyFileSync(join(__dirname, 'assets', 'ag-market-logo.png'), join(dir, 'brand', 'ag-market-logo.png'));
+  copyFileSync(
+    join(__dirname, 'assets', 'ag-market-logo.png'),
+    join(dir, 'brand', 'ag-market-logo.png'),
+  );
   return `${base}${prefix}/brand/ag-market-logo.png`;
 }
 
@@ -120,14 +136,22 @@ async function seedRoles() {
       prisma.role.upsert({
         where: { name },
         update: { permissions, system: true },
-        create: { name, system: true, description: `Roli i sistemit ${name}`, permissions },
+        create: {
+          name,
+          system: true,
+          description: `Roli i sistemit ${name}`,
+          permissions,
+        },
       }),
     ),
   );
   return Object.fromEntries(roles.map((role) => [role.name, role]));
 }
 
-async function seedStaff(roleByName: Record<string, { id: string }>, passwordHash: string) {
+async function seedStaff(
+  roleByName: Record<string, { id: string }>,
+  passwordHash: string,
+) {
   const users: User[] = [];
   for (const [index, member] of STAFF.entries()) {
     const status: UserStatus = 'status' in member ? member.status : 'ACTIVE';
@@ -138,13 +162,20 @@ async function seedStaff(roleByName: Record<string, { id: string }>, passwordHas
       roleId: roleByName[member.role].id,
       status,
       avatarUrl: `https://i.pravatar.cc/200?u=${encodeURIComponent(member.email)}`,
-      lastLoginAt: status === 'ACTIVE' ? new Date(NOW - int(1, 72) * HOUR) : daysAgo(int(30, 90)),
+      lastLoginAt:
+        status === 'ACTIVE'
+          ? new Date(NOW - int(1, 72) * HOUR)
+          : daysAgo(int(30, 90)),
     };
     users.push(
       await prisma.user.upsert({
         where: { email: member.email },
         update: data,
-        create: { email: member.email, ...data, createdAt: daysAgo(400 - index * 20) },
+        create: {
+          email: member.email,
+          ...data,
+          createdAt: daysAgo(400 - index * 20),
+        },
       }),
     );
   }
@@ -157,7 +188,11 @@ async function seedWarehouses() {
     warehouses.push(
       await prisma.warehouse.upsert({
         where: { code: warehouse.code },
-        update: { name: warehouse.name, address: warehouse.address, active: warehouse.active },
+        update: {
+          name: warehouse.name,
+          address: warehouse.address,
+          active: warehouse.active,
+        },
         create: { ...warehouse },
       }),
     );
@@ -263,15 +298,24 @@ async function seedProducts(
     const product = await prisma.product.upsert({
       where: { sku: def.sku },
       update: data,
-      create: { sku: def.sku, ...data, createdAt: daysAgo(HISTORY_DAYS + 30 - index) },
+      create: {
+        sku: def.sku,
+        ...data,
+        createdAt: daysAgo(HISTORY_DAYS + 30 - index),
+      },
     });
 
     // Real placeholder photos instead of dead placeholder links.
     const hasPhotos = await prisma.productImage.count({
-      where: { productId: product.id, url: { startsWith: 'https://picsum.photos' } },
+      where: {
+        productId: product.id,
+        url: { startsWith: 'https://picsum.photos' },
+      },
     });
     if (!hasPhotos) {
-      await prisma.productImage.deleteMany({ where: { productId: product.id } });
+      await prisma.productImage.deleteMany({
+        where: { productId: product.id },
+      });
       await prisma.productImage.createMany({
         data: [0, 1, 2].map((position) => ({
           productId: product.id,
@@ -294,17 +338,31 @@ async function seedProducts(
           if (size) options.size = size;
           if (color) options.color = color;
           // Larger sizes of footwear/apparel carry a small premium.
-          const price = size === 'XL' || size === LONG_SIZE ? money((def.discount ?? def.price) + 5) : null;
+          const price =
+            size === 'XL' || size === LONG_SIZE
+              ? money((def.discount ?? def.price) + 5)
+              : null;
           const variant = await prisma.productVariant.upsert({
             where: { sku },
             update: { name: parts.join(' / '), options, price },
-            create: { productId: product.id, sku, name: parts.join(' / '), options, price },
+            create: {
+              productId: product.id,
+              sku,
+              name: parts.join(' / '),
+              options,
+              price,
+            },
           });
           variants.push(variant);
         }
       }
     }
-    seeded.push({ id: product.id, def, unitPrice: def.discount ?? def.price, variants });
+    seeded.push({
+      id: product.id,
+      def,
+      unitPrice: def.discount ?? def.price,
+      variants,
+    });
   }
   return seeded;
 }
@@ -334,17 +392,37 @@ async function seedCustomers(passwordHash: string) {
     }
     used.add(`${first} ${last}`);
     const name = demo ? 'Liridona Krasniqi' : `${first} ${last}`;
-    const email = demo ? `customer@${DOMAIN}` : `${ascii(first)}.${ascii(last)}@${DOMAIN}`;
+    const email = demo
+      ? `customer@${DOMAIN}`
+      : `${ascii(first)}.${ascii(last)}@${DOMAIN}`;
     const city = demo ? CITIES[0] : weighted(CITIES, (c) => c.weight);
-    const status = demo ? 'ACTIVE' : index % 31 === 7 ? 'SUSPENDED' : index % 43 === 11 ? 'DEACTIVATED' : 'ACTIVE';
-    const createdAt = demo ? daysAgo(HISTORY_DAYS + 20) : daysAgo(int(1, HISTORY_DAYS + 60));
-    const phone = chance(0.7) || demo ? `${city.phone} ${int(100, 999)} ${int(1000, 9999)}` : null;
+    const status = demo
+      ? 'ACTIVE'
+      : index % 31 === 7
+        ? 'SUSPENDED'
+        : index % 43 === 11
+          ? 'DEACTIVATED'
+          : 'ACTIVE';
+    const createdAt = demo
+      ? daysAgo(HISTORY_DAYS + 20)
+      : daysAgo(int(1, HISTORY_DAYS + 60));
+    const phone =
+      chance(0.7) || demo
+        ? `${city.phone} ${int(100, 999)} ${int(1000, 9999)}`
+        : null;
     // ~15% are imported/guest-converted accounts without an app password.
     const hasPassword = demo || chance(0.85);
     const customer = await prisma.customer.upsert({
       where: { email },
       // Seeded customers count as having confirmed their email.
-      update: demo ? { passwordHash, status: 'ACTIVE', createdAt, emailVerifiedAt: createdAt } : {},
+      update: demo
+        ? {
+            passwordHash,
+            status: 'ACTIVE',
+            createdAt,
+            emailVerifiedAt: createdAt,
+          }
+        : {},
       create: {
         email,
         name,
@@ -358,7 +436,17 @@ async function seedCustomers(passwordHash: string) {
     });
 
     const address = demo
-      ? { label: 'Shtëpia', name, phone, line1: 'Rruga Agim Ramadani 24', line2: 'Kati 3, banesa 12', city: 'Prishtinë', region: 'Prishtinë', postalCode: '10000', country: 'XK' }
+      ? {
+          label: 'Shtëpia',
+          name,
+          phone,
+          line1: 'Rruga Agim Ramadani 24',
+          line2: 'Kati 3, banesa 12',
+          city: 'Prishtinë',
+          region: 'Prishtinë',
+          postalCode: '10000',
+          country: 'XK',
+        }
       : {
           label: 'Shtëpia',
           name,
@@ -370,7 +458,9 @@ async function seedCustomers(passwordHash: string) {
           postalCode: pick(city.postal),
           country: city.country,
         };
-    const existing = await prisma.customerAddress.count({ where: { customerId: customer.id } });
+    const existing = await prisma.customerAddress.count({
+      where: { customerId: customer.id },
+    });
     if (!existing) {
       await prisma.customerAddress.create({
         data: { customerId: customer.id, ...address, isDefault: true },
@@ -382,7 +472,9 @@ async function seedCustomers(passwordHash: string) {
             label: 'Puna',
             name,
             phone,
-            line1: demo ? 'Rruga Garibaldi 12' : `${pick(city.streets)} ${int(1, 140)}`,
+            line1: demo
+              ? 'Rruga Garibaldi 12'
+              : `${pick(city.streets)} ${int(1, 140)}`,
             city: city.city,
             region: city.region,
             postalCode: pick(city.postal),
@@ -412,10 +504,15 @@ async function seedCommerceConfig() {
       description: coupon.description,
       type: coupon.type,
       value: coupon.value,
-      minimumOrderValue: 'minimumOrderValue' in coupon ? coupon.minimumOrderValue : null,
+      minimumOrderValue:
+        'minimumOrderValue' in coupon ? coupon.minimumOrderValue : null,
       active: 'active' in coupon ? coupon.active : true,
-      startsAt: 'startsInDays' in coupon ? new Date(NOW + coupon.startsInDays * DAY) : null,
-      endsAt: 'endsInDays' in coupon ? new Date(NOW + coupon.endsInDays * DAY) : null,
+      startsAt:
+        'startsInDays' in coupon
+          ? new Date(NOW + coupon.startsInDays * DAY)
+          : null,
+      endsAt:
+        'endsInDays' in coupon ? new Date(NOW + coupon.endsInDays * DAY) : null,
       usageLimit: 'usageLimit' in coupon ? coupon.usageLimit : null,
     };
     await prisma.coupon.upsert({
@@ -425,8 +522,18 @@ async function seedCommerceConfig() {
     });
   }
   for (const rule of TAX_RULES) {
-    const data = { name: rule.name, rate: rule.rate, country: rule.country, region: rule.region, active: 'active' in rule ? rule.active : true };
-    await prisma.taxRule.upsert({ where: { code: rule.code }, update: data, create: { code: rule.code, ...data } });
+    const data = {
+      name: rule.name,
+      rate: rule.rate,
+      country: rule.country,
+      region: rule.region,
+      active: 'active' in rule ? rule.active : true,
+    };
+    await prisma.taxRule.upsert({
+      where: { code: rule.code },
+      update: data,
+      create: { code: rule.code, ...data },
+    });
   }
   const shipping: Record<string, { id: string }> = {};
   for (const method of SHIPPING_METHODS) {
@@ -451,7 +558,10 @@ async function seedCommerceConfig() {
       provider: method.provider,
       description: method.description,
       active: 'active' in method ? method.active : true,
-      config: method.provider === 'stripe' ? { mode: 'test', publishableKey: 'pk_test_demo' } : {},
+      config:
+        method.provider === 'stripe'
+          ? { mode: 'test', publishableKey: 'pk_test_demo' }
+          : {},
     };
     payments[method.code] = await prisma.paymentMethod.upsert({
       where: { code: method.code },
@@ -464,7 +574,8 @@ async function seedCommerceConfig() {
 
 // ------------------------------------------------------ transactional history
 
-type OrderStatus = 'PENDING' | 'PROCESSING' | 'SHIPPED' | 'DELIVERED' | 'CANCELLED' | 'REFUNDED';
+type OrderStatus =
+  'PENDING' | 'PROCESSING' | 'SHIPPED' | 'DELIVERED' | 'CANCELLED' | 'REFUNDED';
 
 interface StockEvent {
   at: number;
@@ -494,9 +605,20 @@ function dailyRate(ageDays: number) {
 
 function statusForAge(ageHours: number): OrderStatus {
   if (ageHours < 12) return chance(0.8) ? 'PENDING' : 'PROCESSING';
-  if (ageHours < 48) return weighted(['PROCESSING', 'PENDING', 'CANCELLED'] as const, (s) => ({ PROCESSING: 55, PENDING: 40, CANCELLED: 5 })[s]);
-  if (ageHours < 120) return weighted(['SHIPPED', 'PROCESSING', 'DELIVERED', 'CANCELLED'] as const, (s) => ({ SHIPPED: 60, PROCESSING: 15, DELIVERED: 22, CANCELLED: 3 })[s]);
-  return weighted(['DELIVERED', 'CANCELLED', 'REFUNDED', 'SHIPPED'] as const, (s) => ({ DELIVERED: 88, CANCELLED: 6, REFUNDED: 4, SHIPPED: 2 })[s]);
+  if (ageHours < 48)
+    return weighted(
+      ['PROCESSING', 'PENDING', 'CANCELLED'] as const,
+      (s) => ({ PROCESSING: 55, PENDING: 40, CANCELLED: 5 })[s],
+    );
+  if (ageHours < 120)
+    return weighted(
+      ['SHIPPED', 'PROCESSING', 'DELIVERED', 'CANCELLED'] as const,
+      (s) => ({ SHIPPED: 60, PROCESSING: 15, DELIVERED: 22, CANCELLED: 3 })[s],
+    );
+  return weighted(
+    ['DELIVERED', 'CANCELLED', 'REFUNDED', 'SHIPPED'] as const,
+    (s) => ({ DELIVERED: 88, CANCELLED: 6, REFUNDED: 4, SHIPPED: 2 })[s],
+  );
 }
 
 async function seedHistory(ctx: {
@@ -520,13 +642,25 @@ async function seedHistory(ctx: {
   const productIds = products.map((p) => p.id);
   const variantIds = products.flatMap((p) => p.variants.map((v) => v.id));
   await prisma.stockMovement.deleteMany({
-    where: { OR: [{ productId: { in: productIds } }, { variantId: { in: variantIds } }] },
+    where: {
+      OR: [
+        { productId: { in: productIds } },
+        { variantId: { in: variantIds } },
+      ],
+    },
   });
   await prisma.inventoryItem.deleteMany({
-    where: { OR: [{ productId: { in: productIds } }, { variantId: { in: variantIds } }] },
+    where: {
+      OR: [
+        { productId: { in: productIds } },
+        { variantId: { in: variantIds } },
+      ],
+    },
   });
 
-  const sellable = products.filter((p) => p.def.status === undefined || p.def.status === 'ACTIVE');
+  const sellable = products.filter(
+    (p) => p.def.status === undefined || p.def.status === 'ACTIVE',
+  );
   const archived = products.filter((p) => p.def.status === 'ARCHIVED');
   const stockEvents = new Map<string, StockEvent[]>();
   const pushStock = (key: string, event: StockEvent) => {
@@ -536,7 +670,12 @@ async function seedHistory(ctx: {
   };
 
   const ordersPerCustomer = new Map<string, number>();
-  const deliveredLines: Array<{ customer: SeededCustomer | null; guestName?: string; product: SeededProduct; deliveredAt: number }> = [];
+  const deliveredLines: Array<{
+    customer: SeededCustomer | null;
+    guestName?: string;
+    product: SeededProduct;
+    deliveredAt: number;
+  }> = [];
   const notifications: Prisma.NotificationCreateManyInput[] = [];
   const audit: Prisma.AuditLogCreateManyInput[] = [];
   const couponUsage = new Map<string, number>();
@@ -549,66 +688,148 @@ async function seedHistory(ctx: {
     const dayTimes = Array.from({ length: count }, () => {
       const dayStart = new Date(NOW - ageDays * DAY);
       dayStart.setUTCHours(0, 0, 0, 0);
-      return dayStart.getTime() + int(6 * 60, 22 * 60) * 60 * 1000 + int(0, 59) * 1000;
+      return (
+        dayStart.getTime() +
+        int(6 * 60, 22 * 60) * 60 * 1000 +
+        int(0, 59) * 1000
+      );
     })
       .filter((t) => t < NOW - 5 * 60 * 1000)
       .sort((a, b) => a - b);
 
     for (const placedAt of dayTimes) {
       const ageHours = (NOW - placedAt) / HOUR;
-      const eligible = customers.filter((c) => c.createdAt.getTime() < placedAt);
+      const eligible = customers.filter(
+        (c) => c.createdAt.getTime() < placedAt,
+      );
       const guest = chance(0.07) || eligible.length === 0;
       const customer = guest ? null : weighted(eligible, (c) => c.loyalty);
       const city = customer?.city ?? weighted(CITIES, (c) => c.weight);
       const guestName = `${pick(FIRST_NAMES)} ${pick(LAST_NAMES)}`;
       const address = customer
         ? customer.address
-        : { name: guestName, phone: null, line1: `${pick(city.streets)} ${int(1, 140)}`, line2: null, city: city.city, region: city.region, postalCode: pick(city.postal), country: city.country };
+        : {
+            name: guestName,
+            phone: null,
+            line1: `${pick(city.streets)} ${int(1, 140)}`,
+            line2: null,
+            city: city.city,
+            region: city.region,
+            postalCode: pick(city.postal),
+            country: city.country,
+          };
 
       // Lines
       const pool = ageDays > 100 ? [...sellable, ...archived] : sellable;
-      const lineCount = weighted([1, 2, 3, 4] as const, (n) => ({ 1: 50, 2: 30, 3: 14, 4: 6 })[n]);
+      const lineCount = weighted(
+        [1, 2, 3, 4] as const,
+        (n) => ({ 1: 50, 2: 30, 3: 14, 4: 6 })[n],
+      );
       const lines: PlannedLine[] = [];
       for (let l = 0; l < lineCount; l += 1) {
-        const product = weighted(pool, (p) => (p.def.status === 'ARCHIVED' ? 0.6 : p.def.popularity ?? 1));
+        const product = weighted(pool, (p) =>
+          p.def.status === 'ARCHIVED' ? 0.6 : (p.def.popularity ?? 1),
+        );
         const variant = product.variants.length ? pick(product.variants) : null;
-        if (lines.some((line) => line.product.id === product.id && line.variant?.id === variant?.id)) continue;
-        const quantity = product.def.category === 'socks' || product.def.price < 30 ? int(1, 3) : chance(0.9) ? 1 : 2;
-        const unitPrice = variant && (variant.name.includes('XL') || variant.name.includes(LONG_SIZE)) ? money(product.unitPrice + 5) : product.unitPrice;
-        lines.push({ product, variant, quantity, unitPrice, lineTotal: money(unitPrice * quantity) });
+        if (
+          lines.some(
+            (line) =>
+              line.product.id === product.id &&
+              line.variant?.id === variant?.id,
+          )
+        )
+          continue;
+        const quantity =
+          product.def.category === 'socks' || product.def.price < 30
+            ? int(1, 3)
+            : chance(0.9)
+              ? 1
+              : 2;
+        const unitPrice =
+          variant &&
+          (variant.name.includes('XL') || variant.name.includes(LONG_SIZE))
+            ? money(product.unitPrice + 5)
+            : product.unitPrice;
+        lines.push({
+          product,
+          variant,
+          quantity,
+          unitPrice,
+          lineTotal: money(unitPrice * quantity),
+        });
       }
-      const subtotal = money(lines.reduce((sum, line) => sum + line.lineTotal, 0));
+      const subtotal = money(
+        lines.reduce((sum, line) => sum + line.lineTotal, 0),
+      );
 
       // Coupon
-      const priorOrders = customer ? ordersPerCustomer.get(customer.id) ?? 0 : 0;
+      const priorOrders = customer
+        ? (ordersPerCustomer.get(customer.id) ?? 0)
+        : 0;
       let couponCode: string | null = null;
-      if (ageDays >= 15 && ageDays <= 19 && chance(0.45)) couponCode = 'BLACKFRIDAY30';
-      else if (ageDays < 10 && subtotal >= 50 && chance(0.3)) couponCode = 'FESTAT15';
-      else if (customer && priorOrders === 0 && chance(0.35)) couponCode = 'MIRESEVINI10';
-      else if (subtotal >= 250 && customer && customer.loyalty > 3 && chance(0.25)) couponCode = 'VIP50';
+      if (ageDays >= 15 && ageDays <= 19 && chance(0.45))
+        couponCode = 'BLACKFRIDAY30';
+      else if (ageDays < 10 && subtotal >= 50 && chance(0.3))
+        couponCode = 'FESTAT15';
+      else if (customer && priorOrders === 0 && chance(0.35))
+        couponCode = 'MIRESEVINI10';
+      else if (
+        subtotal >= 250 &&
+        customer &&
+        customer.loyalty > 3 &&
+        chance(0.25)
+      )
+        couponCode = 'VIP50';
       else if (subtotal >= 150 && chance(0.08)) couponCode = 'KURSE20';
       else if (chance(0.04)) couponCode = 'TRANSPORTFALAS';
-      const coupon = couponCode ? COUPONS.find((c) => c.code === couponCode)! : null;
+      const coupon = couponCode
+        ? COUPONS.find((c) => c.code === couponCode)!
+        : null;
       let discountTotal = 0;
-      if (coupon?.type === 'PERCENTAGE') discountTotal = money((subtotal * coupon.value) / 100);
-      if (coupon?.type === 'FIXED_AMOUNT') discountTotal = money(Math.min(coupon.value, subtotal));
-      if (couponCode) couponUsage.set(couponCode, (couponUsage.get(couponCode) ?? 0) + 1);
+      if (coupon?.type === 'PERCENTAGE')
+        discountTotal = money((subtotal * coupon.value) / 100);
+      if (coupon?.type === 'FIXED_AMOUNT')
+        discountTotal = money(Math.min(coupon.value, subtotal));
+      if (couponCode)
+        couponUsage.set(couponCode, (couponUsage.get(couponCode) ?? 0) + 1);
 
       // Shipping & payment
-      let shippingCode = weighted(['STANDARD', 'EXPRESS', 'NEXT_DAY', 'PICKUP'] as const, (s) => ({ STANDARD: 65, EXPRESS: 18, NEXT_DAY: 7, PICKUP: 10 })[s]);
-      if (shippingCode === 'NEXT_DAY' && !NEXT_DAY_CITIES.includes(city.city)) shippingCode = 'EXPRESS';
-      if (shippingCode === 'PICKUP' && city.city !== PICKUP_CITY) shippingCode = 'STANDARD';
+      let shippingCode = weighted(
+        ['STANDARD', 'EXPRESS', 'NEXT_DAY', 'PICKUP'] as const,
+        (s) => ({ STANDARD: 65, EXPRESS: 18, NEXT_DAY: 7, PICKUP: 10 })[s],
+      );
+      if (shippingCode === 'NEXT_DAY' && !NEXT_DAY_CITIES.includes(city.city))
+        shippingCode = 'EXPRESS';
+      if (shippingCode === 'PICKUP' && city.city !== PICKUP_CITY)
+        shippingCode = 'STANDARD';
       const method = SHIPPING_METHODS.find((m) => m.code === shippingCode)!;
-      const threshold = 'freeShippingThreshold' in method.rules ? method.rules.freeShippingThreshold : null;
-      const freeShipping = coupon?.type === 'FREE_SHIPPING' || (threshold !== null && subtotal >= threshold);
+      const threshold =
+        'freeShippingThreshold' in method.rules
+          ? method.rules.freeShippingThreshold
+          : null;
+      const freeShipping =
+        coupon?.type === 'FREE_SHIPPING' ||
+        (threshold !== null && subtotal >= threshold);
       const shippingTotal = freeShipping ? 0 : method.baseRate;
       // Cash on delivery is the most common way to pay in the region.
-      let paymentCode = weighted(['CARD', 'PAYPAL', 'APPLE_PAY', 'GOOGLE_PAY', 'COD'] as const, (p) => ({ CARD: 40, PAYPAL: 10, APPLE_PAY: 10, GOOGLE_PAY: 10, COD: 30 })[p]);
-      if (paymentCode === 'COD' && city.country !== COD_COUNTRY) paymentCode = 'CARD';
+      let paymentCode = weighted(
+        ['CARD', 'PAYPAL', 'APPLE_PAY', 'GOOGLE_PAY', 'COD'] as const,
+        (p) =>
+          ({ CARD: 40, PAYPAL: 10, APPLE_PAY: 10, GOOGLE_PAY: 10, COD: 30 })[p],
+      );
+      if (paymentCode === 'COD' && city.country !== COD_COUNTRY)
+        paymentCode = 'CARD';
 
       const discountRatio = subtotal > 0 ? 1 - discountTotal / subtotal : 0;
-      const taxTotal = money(lines.reduce((sum, line) => sum + (line.lineTotal * PRODUCT_TAX_RATE) / 100, 0) * discountRatio);
-      const grandTotal = money(subtotal - discountTotal + taxTotal + shippingTotal);
+      const taxTotal = money(
+        lines.reduce(
+          (sum, line) => sum + (line.lineTotal * PRODUCT_TAX_RATE) / 100,
+          0,
+        ) * discountRatio,
+      );
+      const grandTotal = money(
+        subtotal - discountTotal + taxTotal + shippingTotal,
+      );
 
       // Lifecycle
       const status = statusForAge(ageHours);
@@ -616,72 +837,128 @@ async function seedHistory(ctx: {
       const timeline: Prisma.OrderTimelineEventCreateWithoutOrderInput[] = [
         {
           status: 'PENDING',
-          note: customer ? 'Porosia u bë nga aplikacioni celular.' : 'Blerje si mysafir në dyqanin online.',
+          note: customer
+            ? 'Porosia u bë nga aplikacioni celular.'
+            : 'Blerje si mysafir në dyqanin online.',
           metadata: { source: customer ? 'store' : 'web', stockReserved: true },
           createdAt: new Date(placedAt),
         },
       ];
       let cursor = placedAt;
       const step = (minH: number, maxH: number) => {
-        cursor = Math.min(cursor + int(minH * 60, maxH * 60) * 60 * 1000, NOW - 60 * 1000);
+        cursor = Math.min(
+          cursor + int(minH * 60, maxH * 60) * 60 * 1000,
+          NOW - 60 * 1000,
+        );
         return cursor;
       };
-      let paymentStatus: 'PENDING' | 'PAID' | 'FAILED' | 'REFUNDED' = paymentCode === 'COD' ? 'PENDING' : chance(0.9) ? 'PAID' : 'PENDING';
-      let fulfillmentStatus: 'UNFULFILLED' | 'PARTIAL' | 'FULFILLED' = 'UNFULFILLED';
+      let paymentStatus: 'PENDING' | 'PAID' | 'FAILED' | 'REFUNDED' =
+        paymentCode === 'COD' ? 'PENDING' : chance(0.9) ? 'PAID' : 'PENDING';
+      let fulfillmentStatus: 'UNFULFILLED' | 'PARTIAL' | 'FULFILLED' =
+        'UNFULFILLED';
       let deliveredAt: number | null = null;
       const trackingNumber = `AGX${int(10000000, 99999999)}`;
 
       if (status === 'CANCELLED') {
         const failed = paymentStatus !== 'PAID' && chance(0.6);
-        paymentStatus = failed ? 'FAILED' : paymentStatus === 'PAID' ? 'REFUNDED' : 'PENDING';
+        paymentStatus = failed
+          ? 'FAILED'
+          : paymentStatus === 'PAID'
+            ? 'REFUNDED'
+            : 'PENDING';
         const at = step(1, 30);
         timeline.push({
           status: 'CANCELLED',
-          note: failed ? 'Pagesa dështoi, porosia u anulua automatikisht.' : pick(['U anulua me kërkesë të klientit.', 'Klienti porositi masë të gabuar.', 'Adresa nuk mund të verifikohej.']),
+          note: failed
+            ? 'Pagesa dështoi, porosia u anulua automatikisht.'
+            : pick([
+                'U anulua me kërkesë të klientit.',
+                'Klienti porositi masë të gabuar.',
+                'Adresa nuk mund të verifikohej.',
+              ]),
           actorId: failed ? null : actor(),
           createdAt: new Date(at),
         });
         for (const line of lines) {
           if (line.product.def.trackInventory === false) continue;
-          pushStock(line.variant?.id ?? line.product.id, { at, delta: line.quantity, type: 'RETURN', reason: `Porosia ORD-${sequence} u anulua`, note: `Porosia ORD-${sequence}` });
+          pushStock(line.variant?.id ?? line.product.id, {
+            at,
+            delta: line.quantity,
+            type: 'RETURN',
+            reason: `Porosia ORD-${sequence} u anulua`,
+            note: `Porosia ORD-${sequence}`,
+          });
         }
       } else if (status !== 'PENDING') {
         if (paymentCode !== 'COD') paymentStatus = 'PAID';
         timeline.push({
           status: 'PROCESSING',
-          note: paymentCode === 'COD' ? 'Porosia u konfirmua, përgatitja filloi.' : 'Pagesa u konfirmua, përgatitja filloi.',
+          note:
+            paymentCode === 'COD'
+              ? 'Porosia u konfirmua, përgatitja filloi.'
+              : 'Pagesa u konfirmua, përgatitja filloi.',
           actorId: actor(),
           createdAt: new Date(step(0.5, 10)),
         });
         if (status === 'PROCESSING') {
-          fulfillmentStatus = lines.length > 1 && chance(0.25) ? 'PARTIAL' : 'UNFULFILLED';
+          fulfillmentStatus =
+            lines.length > 1 && chance(0.25) ? 'PARTIAL' : 'UNFULFILLED';
         } else {
           fulfillmentStatus = 'FULFILLED';
           timeline.push({
             status: 'SHIPPED',
-            note: shippingCode === 'PICKUP' ? `Gati për t'u marrë në sportelin në ${PICKUP_CITY}.` : `Iu dorëzua ${COURIER}. Numri i gjurmimit ${trackingNumber}.`,
+            note:
+              shippingCode === 'PICKUP'
+                ? `Gati për t'u marrë në sportelin në ${PICKUP_CITY}.`
+                : `Iu dorëzua ${COURIER}. Numri i gjurmimit ${trackingNumber}.`,
             actorId: actor(),
-            metadata: shippingCode === 'PICKUP' ? {} : { carrier: COURIER, trackingNumber },
+            metadata:
+              shippingCode === 'PICKUP'
+                ? {}
+                : { carrier: COURIER, trackingNumber },
             createdAt: new Date(step(6, 36)),
           });
           if (status === 'DELIVERED' || status === 'REFUNDED') {
-            deliveredAt = step(shippingCode === 'EXPRESS' || shippingCode === 'NEXT_DAY' ? 12 : 30, shippingCode === 'STANDARD' ? 110 : 40);
+            deliveredAt = step(
+              shippingCode === 'EXPRESS' || shippingCode === 'NEXT_DAY'
+                ? 12
+                : 30,
+              shippingCode === 'STANDARD' ? 110 : 40,
+            );
             if (paymentCode === 'COD') paymentStatus = 'PAID';
-            timeline.push({ status: 'DELIVERED', note: shippingCode === 'PICKUP' ? 'U mor nga klienti.' : 'U dorëzua nga korrieri.', createdAt: new Date(deliveredAt) });
+            timeline.push({
+              status: 'DELIVERED',
+              note:
+                shippingCode === 'PICKUP'
+                  ? 'U mor nga klienti.'
+                  : 'U dorëzua nga korrieri.',
+              createdAt: new Date(deliveredAt),
+            });
           }
           if (status === 'REFUNDED') {
             paymentStatus = 'REFUNDED';
             const at = step(48, 240);
             timeline.push({
               status: 'REFUNDED',
-              note: pick(['Artikulli u kthye: nuk i bënte.', 'Artikulli u kthye: zinxhir me defekt.', 'Artikulli u kthye: klienti ndërroi mendje.']),
+              note: pick([
+                'Artikulli u kthye: nuk i bënte.',
+                'Artikulli u kthye: zinxhir me defekt.',
+                'Artikulli u kthye: klienti ndërroi mendje.',
+              ]),
               actorId: pick(managers).id,
               metadata: { amount: grandTotal },
               createdAt: new Date(at),
             });
             for (const line of lines) {
               if (line.product.def.trackInventory === false) continue;
-              pushStock(line.variant?.id ?? line.product.id, { at, delta: line.quantity, type: 'RETURN', reason: 'Kthim nga klienti', note: `Porosia ORD-${sequence}`, actorId: actor() });
+              pushStock(line.variant?.id ?? line.product.id, {
+                at,
+                delta: line.quantity,
+                type: 'RETURN',
+                reason: 'Kthim nga klienti',
+                note: `Porosia ORD-${sequence}`,
+                actorId: actor(),
+              });
             }
           }
         }
@@ -689,13 +966,23 @@ async function seedHistory(ctx: {
 
       for (const line of lines) {
         if (line.product.def.trackInventory === false) continue;
-        pushStock(line.variant?.id ?? line.product.id, { at: placedAt, delta: -line.quantity, type: 'SALE', reason: 'Shitje online', note: `Porosia ORD-${sequence}` });
+        pushStock(line.variant?.id ?? line.product.id, {
+          at: placedAt,
+          delta: -line.quantity,
+          type: 'SALE',
+          reason: 'Shitje online',
+          note: `Porosia ORD-${sequence}`,
+        });
       }
 
       // Cash is paid to the courier on delivery, everything else at checkout. Reports only count orders with paidAt.
       const refunded = paymentStatus === 'REFUNDED';
       const paidAt =
-        paymentStatus !== 'PAID' && !refunded ? null : new Date(paymentCode === 'COD' && deliveredAt ? deliveredAt : placedAt);
+        paymentStatus !== 'PAID' && !refunded
+          ? null
+          : new Date(
+              paymentCode === 'COD' && deliveredAt ? deliveredAt : placedAt,
+            );
 
       const number = `ORD-${sequence}`;
       const order = await prisma.order.create({
@@ -725,12 +1012,20 @@ async function seedHistory(ctx: {
             create: lines.map((line) => ({
               productId: line.product.id,
               variantId: line.variant?.id ?? null,
-              name: line.variant ? `${line.product.def.name} (${line.variant.name})` : line.product.def.name,
+              name: line.variant
+                ? `${line.product.def.name} (${line.variant.name})`
+                : line.product.def.name,
               sku: line.variant?.sku ?? line.product.def.sku,
               quantity: line.quantity,
               unitPrice: line.unitPrice,
               taxRate: PRODUCT_TAX_RATE,
               totalPrice: line.lineTotal,
+              costPrice: line.product.def.cost,
+              // The share of the order discount, split like at checkout.
+              discountTotal:
+                subtotal > 0
+                  ? money((discountTotal * line.lineTotal) / subtotal)
+                  : 0,
               refundedQuantity: refunded ? line.quantity : 0,
             })),
           },
@@ -741,67 +1036,142 @@ async function seedHistory(ctx: {
       created += 1;
       if (customer) ordersPerCustomer.set(customer.id, priorOrders + 1);
       if (deliveredAt && status === 'DELIVERED') {
-        for (const line of lines) deliveredLines.push({ customer, guestName, product: line.product, deliveredAt });
+        for (const line of lines)
+          deliveredLines.push({
+            customer,
+            guestName,
+            product: line.product,
+            deliveredAt,
+          });
       }
 
       // Customer push/in-app notifications mirror OrdersService.notifyCustomer.
       if (customer) {
         for (const event of timeline.slice(1)) {
           const titles: Record<string, [string, string]> = {
-            PROCESSING: ['Porosia u konfirmua', `Porosia juaj ${number} po përgatitet.`],
-            SHIPPED: ['Porosia u dërgua', `Porosia juaj ${number} është në rrugë.`],
-            DELIVERED: ['Porosia u dorëzua', `Porosia juaj ${number} u dorëzua.`],
+            PROCESSING: [
+              'Porosia u konfirmua',
+              `Porosia juaj ${number} po përgatitet.`,
+            ],
+            SHIPPED: [
+              'Porosia u dërgua',
+              `Porosia juaj ${number} është në rrugë.`,
+            ],
+            DELIVERED: [
+              'Porosia u dorëzua',
+              `Porosia juaj ${number} u dorëzua.`,
+            ],
             CANCELLED: ['Porosia u anulua', `Porosia juaj ${number} u anulua.`],
-            REFUNDED: ['Porosia u rimbursua', `Rimbursimi për porosinë ${number} u lëshua.`],
+            REFUNDED: [
+              'Porosia u rimbursua',
+              `Rimbursimi për porosinë ${number} u lëshua.`,
+            ],
           };
           const message = titles[event.status];
           if (!message) continue;
           const at = event.createdAt as Date;
           const old = NOW - at.getTime() > 3 * DAY;
-          notifications.push({ title: message[0], body: message[1], module: 'orders', targetId: order.id, customerId: customer.id, status: old ? 'READ' : 'UNREAD', readAt: old ? new Date(at.getTime() + HOUR) : null, createdAt: at, updatedAt: at });
+          notifications.push({
+            title: message[0],
+            body: message[1],
+            module: 'orders',
+            targetId: order.id,
+            customerId: customer.id,
+            status: old ? 'READ' : 'UNREAD',
+            readAt: old ? new Date(at.getTime() + HOUR) : null,
+            createdAt: at,
+            updatedAt: at,
+          });
         }
       }
 
       // Staff-facing signals.
       if (grandTotal >= 500) {
-        notifications.push({ title: 'Porosi me vlerë të lartë', body: `${number} prej ${grandTotal.toFixed(2).replace('.', ',')} € ka nevojë për kontroll mashtrimi.`, module: 'orders', targetId: order.id, status: ageDays > 2 ? 'READ' : 'UNREAD', readAt: ageDays > 2 ? new Date(placedAt + 2 * HOUR) : null, createdAt: new Date(placedAt), updatedAt: new Date(placedAt) });
+        notifications.push({
+          title: 'Porosi me vlerë të lartë',
+          body: `${number} prej ${grandTotal.toFixed(2).replace('.', ',')} € ka nevojë për kontroll mashtrimi.`,
+          module: 'orders',
+          targetId: order.id,
+          status: ageDays > 2 ? 'READ' : 'UNREAD',
+          readAt: ageDays > 2 ? new Date(placedAt + 2 * HOUR) : null,
+          createdAt: new Date(placedAt),
+          updatedAt: new Date(placedAt),
+        });
       }
       if (paymentStatus === 'FAILED') {
-        notifications.push({ title: 'Pagesa dështoi', body: `Pagesa për ${number} u refuzua.`, module: 'orders', targetId: order.id, status: ageDays > 2 ? 'READ' : 'UNREAD', createdAt: new Date(placedAt), updatedAt: new Date(placedAt) });
+        notifications.push({
+          title: 'Pagesa dështoi',
+          body: `Pagesa për ${number} u refuzua.`,
+          module: 'orders',
+          targetId: order.id,
+          status: ageDays > 2 ? 'READ' : 'UNREAD',
+          createdAt: new Date(placedAt),
+          updatedAt: new Date(placedAt),
+        });
       }
       for (const event of timeline) {
         if (!event.actorId) continue;
-        audit.push({ actorId: event.actorId, action: 'update', module: 'orders', targetId: order.id, targetLabel: number, metadata: { field: 'status', to: event.status.toLowerCase() }, ip: `10.0.${int(0, 3)}.${int(2, 250)}`, createdAt: event.createdAt as Date });
+        audit.push({
+          actorId: event.actorId,
+          action: 'update',
+          module: 'orders',
+          targetId: order.id,
+          targetLabel: number,
+          metadata: { field: 'status', to: event.status.toLowerCase() },
+          ip: `10.0.${int(0, 3)}.${int(2, 250)}`,
+          createdAt: event.createdAt as Date,
+        });
       }
     }
   }
 
   for (const [code, usage] of couponUsage) {
-    await prisma.coupon.update({ where: { code }, data: { usageCount: usage } });
+    await prisma.coupon.update({
+      where: { code },
+      data: { usageCount: usage },
+    });
   }
 
   // ------------------------------------------------------------- stock ledger
   const finalStock = new Map<string, number>();
   const movements: Prisma.StockMovementCreateManyInput[] = [];
-  const keys = products.filter((p) => p.def.trackInventory !== false).flatMap((p) =>
-    p.variants.length ? p.variants.map((v) => ({ product: p, variant: v as SeededVariant | null })) : [{ product: p, variant: null }],
-  );
+  const keys = products
+    .filter((p) => p.def.trackInventory !== false)
+    .flatMap((p) =>
+      p.variants.length
+        ? p.variants.map((v) => ({
+            product: p,
+            variant: v as SeededVariant | null,
+          }))
+        : [{ product: p, variant: null }],
+    );
 
   for (const { product, variant } of keys) {
     const key = variant?.id ?? product.id;
-    const sellableNow = product.def.status === undefined || product.def.status === 'ACTIVE';
-    const scale = Math.max(product.def.popularity ?? 1, 0.4) / Math.max(1, product.variants.length / 3);
+    const sellableNow =
+      product.def.status === undefined || product.def.status === 'ACTIVE';
+    const scale =
+      Math.max(product.def.popularity ?? 1, 0.4) /
+      Math.max(1, product.variants.length / 3);
     const batch = () => Math.max(6, Math.round(int(15, 40) * scale));
     const events = (stockEvents.get(key) ?? []).sort((a, b) => a.at - b.at);
     const item = await prisma.inventoryItem.create({
-      data: { productId: variant ? null : product.id, variantId: variant?.id ?? null, warehouseId: main.id, quantity: 0 },
+      data: {
+        productId: variant ? null : product.id,
+        variantId: variant?.id ?? null,
+        warehouseId: main.id,
+        quantity: 0,
+      },
     });
 
     let quantity = 0;
     let lastAt = 0;
     const record = (event: StockEvent) => {
       // Keep each item's ledger strictly chronological so quantityBefore/After chain up.
-      const at = Math.max(Math.min(event.at, NOW - 10 * 60 * 1000), lastAt + 1000);
+      const at = Math.max(
+        Math.min(event.at, NOW - 10 * 60 * 1000),
+        lastAt + 1000,
+      );
       lastAt = at;
       const before = quantity;
       quantity += event.delta;
@@ -822,39 +1192,88 @@ async function seedHistory(ctx: {
     };
 
     if (product.def.status === 'DRAFT') {
-      await prisma.inventoryItem.update({ where: { id: item.id }, data: { incoming: product.def.sku === 'LL-BANK-084' ? 200 : 24 } });
+      await prisma.inventoryItem.update({
+        where: { id: item.id },
+        data: { incoming: product.def.sku === 'LL-BANK-084' ? 200 : 24 },
+      });
       finalStock.set(key, 0);
       continue;
     }
 
-    record({ at: NOW - (HISTORY_DAYS + 10) * DAY, delta: batch() + 10, type: 'RESTOCK', reason: 'Stoku fillestar', note: 'Importi fillestar nga ERP', actorId: managers[0].id });
+    record({
+      at: NOW - (HISTORY_DAYS + 10) * DAY,
+      delta: batch() + 10,
+      type: 'RESTOCK',
+      reason: 'Stoku fillestar',
+      note: 'Importi fillestar nga ERP',
+      actorId: managers[0].id,
+    });
     let po = 4100 + movements.length;
     for (const event of events) {
       // Re-order before a sale would take the shelf below zero.
       if (event.delta < 0 && quantity + event.delta < 0) {
-        record({ at: event.at - int(5, 120) * 60 * 1000, delta: Math.max(batch(), -event.delta), type: 'RESTOCK', reason: `U pranua porosia e blerjes PO-${po++}`, actorId: pick(workers).id });
+        record({
+          at: event.at - int(5, 120) * 60 * 1000,
+          delta: Math.max(batch(), -event.delta),
+          type: 'RESTOCK',
+          reason: `U pranua porosia e blerjes PO-${po++}`,
+          actorId: pick(workers).id,
+        });
       }
       record(event);
       if (chance(0.01)) {
         const damaged = Math.min(quantity, int(1, 2));
-        if (damaged > 0) record({ at: event.at + int(10, 90) * 60 * 1000, delta: -damaged, type: 'ADJUSTMENT', reason: 'U dëmtua në depo', actorId: pick(workers).id });
+        if (damaged > 0)
+          record({
+            at: event.at + int(10, 90) * 60 * 1000,
+            delta: -damaged,
+            type: 'ADJUSTMENT',
+            reason: 'U dëmtua në depo',
+            actorId: pick(workers).id,
+          });
       }
     }
     // Keep the shelf healthy unless the product is meant to look low/out of stock.
     if (product.def.endStock === undefined && sellableNow && quantity < 8) {
-      record({ at: NOW - int(1, 6) * DAY, delta: batch() + 8, type: 'RESTOCK', reason: `U pranua porosia e blerjes PO-${po++}`, actorId: pick(workers).id });
+      record({
+        at: NOW - int(1, 6) * DAY,
+        delta: batch() + 8,
+        type: 'RESTOCK',
+        reason: `U pranua porosia e blerjes PO-${po++}`,
+        actorId: pick(workers).id,
+      });
     }
     if (product.def.endStock !== undefined) {
       const index = product.variants.findIndex((v) => v.id === variant?.id);
-      const target = variant ? (index >= 0 && index < product.def.endStock ? 1 : 0) : product.def.endStock;
+      const target = variant
+        ? index >= 0 && index < product.def.endStock
+          ? 1
+          : 0
+        : product.def.endStock;
       if (quantity !== target) {
-        record({ at: NOW - int(2, 20) * HOUR, delta: target - quantity, type: 'ADJUSTMENT', reason: 'Korrigjim pas inventarizimit', note: 'Inventarizimi gjeti më pak njësi se sa tregon sistemi.', actorId: pick(managers).id });
+        record({
+          at: NOW - int(2, 20) * HOUR,
+          delta: target - quantity,
+          type: 'ADJUSTMENT',
+          reason: 'Korrigjim pas inventarizimit',
+          note: 'Inventarizimi gjeti më pak njësi se sa tregon sistemi.',
+          actorId: pick(managers).id,
+        });
       }
     }
     if (product.def.status === 'ARCHIVED' && quantity > 0) {
-      record({ at: NOW - 40 * DAY, delta: -quantity, type: 'ADJUSTMENT', reason: 'Hequr nga shitja: iu kthye furnitorit', actorId: managers[0].id });
+      record({
+        at: NOW - 40 * DAY,
+        delta: -quantity,
+        type: 'ADJUSTMENT',
+        reason: 'Hequr nga shitja: iu kthye furnitorit',
+        actorId: managers[0].id,
+      });
     }
-    await prisma.inventoryItem.update({ where: { id: item.id }, data: { quantity, createdAt: new Date(NOW - (HISTORY_DAYS + 10) * DAY) } });
+    await prisma.inventoryItem.update({
+      where: { id: item.id },
+      data: { quantity, createdAt: new Date(NOW - (HISTORY_DAYS + 10) * DAY) },
+    });
     finalStock.set(key, quantity);
   }
 
@@ -862,22 +1281,50 @@ async function seedHistory(ctx: {
   for (const code of ['PRZ', 'TIR'] as const) {
     const warehouse = warehouses[code];
     for (const { product, variant } of keys) {
-      const sellableNow = product.def.status === undefined || product.def.status === 'ACTIVE';
-      if (!sellableNow || product.def.endStock !== undefined || !chance(code === 'PRZ' ? 0.55 : 0.4)) continue;
+      const sellableNow =
+        product.def.status === undefined || product.def.status === 'ACTIVE';
+      if (
+        !sellableNow ||
+        product.def.endStock !== undefined ||
+        !chance(code === 'PRZ' ? 0.55 : 0.4)
+      )
+        continue;
       const key = variant?.id ?? product.id;
       const quantity = int(3, 30);
       const incoming = chance(0.2) ? int(10, 50) : 0;
       const reserved = chance(0.15) ? int(1, Math.min(4, quantity)) : 0;
       const item = await prisma.inventoryItem.create({
-        data: { productId: variant ? null : product.id, variantId: variant?.id ?? null, warehouseId: warehouse.id, quantity, incoming, reserved },
+        data: {
+          productId: variant ? null : product.id,
+          variantId: variant?.id ?? null,
+          warehouseId: warehouse.id,
+          quantity,
+          incoming,
+          reserved,
+        },
       });
       const at = NOW - int(20, 120) * DAY;
-      movements.push({ inventoryItemId: item.id, productId: product.id, variantId: variant?.id ?? null, warehouseId: warehouse.id, type: 'RESTOCK', quantity, quantityBefore: 0, quantityAfter: quantity, reason: 'Transferim nga MAIN', note: `Transferimi TR-${int(200, 899)}`, actorId: pick(workers).id, createdAt: new Date(at) });
+      movements.push({
+        inventoryItemId: item.id,
+        productId: product.id,
+        variantId: variant?.id ?? null,
+        warehouseId: warehouse.id,
+        type: 'RESTOCK',
+        quantity,
+        quantityBefore: 0,
+        quantityAfter: quantity,
+        reason: 'Transferim nga MAIN',
+        note: `Transferimi TR-${int(200, 899)}`,
+        actorId: pick(workers).id,
+        createdAt: new Date(at),
+      });
       finalStock.set(key, (finalStock.get(key) ?? 0) + quantity);
     }
   }
   for (let start = 0; start < movements.length; start += 1000) {
-    await prisma.stockMovement.createMany({ data: movements.slice(start, start + 1000) });
+    await prisma.stockMovement.createMany({
+      data: movements.slice(start, start + 1000),
+    });
   }
 
   for (const product of products) {
@@ -887,22 +1334,48 @@ async function seedHistory(ctx: {
       for (const variant of product.variants) {
         const value = finalStock.get(variant.id) ?? 0;
         stock += value;
-        await prisma.productVariant.update({ where: { id: variant.id }, data: { stock: value } });
+        await prisma.productVariant.update({
+          where: { id: variant.id },
+          data: { stock: value },
+        });
       }
     } else {
-      stock = product.def.trackInventory === false ? 9999 : finalStock.get(product.id) ?? 0;
+      stock =
+        product.def.trackInventory === false
+          ? 9999
+          : (finalStock.get(product.id) ?? 0);
     }
-    const sellableNow = product.def.status === undefined || product.def.status === 'ACTIVE';
+    const sellableNow =
+      product.def.status === undefined || product.def.status === 'ACTIVE';
     await prisma.product.update({
       where: { id: product.id },
       data: {
         stock,
-        availability: !sellableNow ? product.def.availability ?? 'UNAVAILABLE' : stock <= 0 && product.def.trackInventory !== false ? 'OUT_OF_STOCK' : 'AVAILABLE',
+        availability: !sellableNow
+          ? (product.def.availability ?? 'UNAVAILABLE')
+          : stock <= 0 && product.def.trackInventory !== false
+            ? 'OUT_OF_STOCK'
+            : 'AVAILABLE',
       },
     });
-    if (sellableNow && product.def.trackInventory !== false && stock <= (product.def.lowStockThreshold ?? 5)) {
+    if (
+      sellableNow &&
+      product.def.trackInventory !== false &&
+      stock <= (product.def.lowStockThreshold ?? 5)
+    ) {
       const at = new Date(NOW - int(2, 30) * HOUR);
-      notifications.push({ title: stock <= 0 ? 'Pa stok' : 'Stok i ulët', body: stock <= 0 ? `${product.def.name} ka mbaruar.` : `${product.def.name} ka edhe ${stock} copë.`, module: 'inventory', targetId: product.id, status: 'UNREAD', createdAt: at, updatedAt: at });
+      notifications.push({
+        title: stock <= 0 ? 'Pa stok' : 'Stok i ulët',
+        body:
+          stock <= 0
+            ? `${product.def.name} ka mbaruar.`
+            : `${product.def.name} ka edhe ${stock} copë.`,
+        module: 'inventory',
+        targetId: product.id,
+        status: 'UNREAD',
+        createdAt: at,
+        updatedAt: at,
+      });
     }
   }
 
@@ -916,10 +1389,18 @@ async function seedHistory(ctx: {
     const key = `${line.customer?.id ?? line.guestName}:${line.product.id}`;
     if (reviewed.has(key)) continue;
     reviewed.add(key);
-    const rating = weighted([5, 4, 3, 2, 1] as const, (r) => ({ 5: 55, 4: 25, 3: 10, 2: 6, 1: 4 })[r]);
+    const rating = weighted(
+      [5, 4, 3, 2, 1] as const,
+      (r) => ({ 5: 55, 4: 25, 3: 10, 2: 6, 1: 4 })[r],
+    );
     const template = pick(REVIEW_TEMPLATES[rating]);
     const ageDays = (NOW - createdAt) / DAY;
-    const status = ageDays < 4 || chance(0.05) ? 'PENDING' : rating <= 2 && chance(0.15) ? 'REJECTED' : 'APPROVED';
+    const status =
+      ageDays < 4 || chance(0.05)
+        ? 'PENDING'
+        : rating <= 2 && chance(0.15)
+          ? 'REJECTED'
+          : 'APPROVED';
     reviews.push({
       productId: line.product.id,
       customerId: line.customer?.id ?? null,
@@ -929,21 +1410,40 @@ async function seedHistory(ctx: {
       title: template.title,
       content: template.content,
       status,
-      moderatedById: status === 'PENDING' ? null : pick([...managers, ...workers]).id,
-      moderatedAt: status === 'PENDING' ? null : new Date(Math.min(createdAt + int(2, 48) * HOUR, NOW)),
+      moderatedById:
+        status === 'PENDING' ? null : pick([...managers, ...workers]).id,
+      moderatedAt:
+        status === 'PENDING'
+          ? null
+          : new Date(Math.min(createdAt + int(2, 48) * HOUR, NOW)),
       createdAt: new Date(createdAt),
       updatedAt: new Date(createdAt),
     });
   }
   for (const spam of SPAM_REVIEWS) {
     const createdAt = daysAgo(int(1, 20));
-    reviews.push({ productId: pick(sellable).id, customerName: 'Anonim', rating: 5, ...spam, status: chance(0.5) ? 'PENDING' : 'REJECTED', createdAt, updatedAt: createdAt });
+    reviews.push({
+      productId: pick(sellable).id,
+      customerName: 'Anonim',
+      rating: 5,
+      ...spam,
+      status: chance(0.5) ? 'PENDING' : 'REJECTED',
+      createdAt,
+      updatedAt: createdAt,
+    });
   }
   await prisma.review.createMany({ data: reviews });
   const pendingReviews = reviews.filter((r) => r.status === 'PENDING').length;
   if (pendingReviews) {
     const at = new Date(NOW - 3 * HOUR);
-    notifications.push({ title: 'Vlerësime në pritje të moderimit', body: `${pendingReviews} vlerësime të reja produktesh presin miratim.`, module: 'reviews', status: 'UNREAD', createdAt: at, updatedAt: at });
+    notifications.push({
+      title: 'Vlerësime në pritje të moderimit',
+      body: `${pendingReviews} vlerësime të reja produktesh presin miratim.`,
+      module: 'reviews',
+      status: 'UNREAD',
+      createdAt: at,
+      updatedAt: at,
+    });
   }
 
   // ----------------------------------------------- wishlists, carts, devices
@@ -954,7 +1454,11 @@ async function seedHistory(ctx: {
   for (const [index, customer] of shoppers.entries()) {
     if (index === 0 || chance(0.45)) {
       for (let i = 0; i < int(1, 5); i += 1) {
-        wishlist.push({ customerId: customer.id, productId: pick(sellable).id, createdAt: daysAgo(int(0, 60)) });
+        wishlist.push({
+          customerId: customer.id,
+          productId: pick(sellable).id,
+          createdAt: daysAgo(int(0, 60)),
+        });
       }
     }
     if (index === 0 || chance(0.2)) {
@@ -964,19 +1468,47 @@ async function seedHistory(ctx: {
         const variant = product.variants.length ? pick(product.variants) : null;
         if (used.has(product.id)) continue;
         used.add(product.id);
-        carts.push({ customerId: customer.id, productId: product.id, variantId: variant?.id ?? null, quantity: int(1, 2), createdAt: daysAgo(int(0, 10)) });
+        carts.push({
+          customerId: customer.id,
+          productId: product.id,
+          variantId: variant?.id ?? null,
+          quantity: int(1, 2),
+          createdAt: daysAgo(int(0, 10)),
+        });
       }
     }
     if (index === 0 || chance(0.4)) {
-      pushTokens.push({ customerId: customer.id, token: `ExponentPushToken[demo-${customer.id.slice(0, 18)}]`, platform: chance(0.55) ? 'ios' : 'android' });
+      pushTokens.push({
+        customerId: customer.id,
+        token: `ExponentPushToken[demo-${customer.id.slice(0, 18)}]`,
+        platform: chance(0.55) ? 'ios' : 'android',
+      });
     }
   }
-  await prisma.wishlistItem.createMany({ data: wishlist, skipDuplicates: true });
+  await prisma.wishlistItem.createMany({
+    data: wishlist,
+    skipDuplicates: true,
+  });
   await prisma.cartItem.createMany({ data: carts });
-  await prisma.devicePushToken.createMany({ data: pushTokens, skipDuplicates: true });
+  await prisma.devicePushToken.createMany({
+    data: pushTokens,
+    skipDuplicates: true,
+  });
   for (const customer of customers) {
-    const last = await prisma.order.findFirst({ where: { customerId: customer.id }, orderBy: { createdAt: 'desc' }, select: { createdAt: true } });
-    if (last) await prisma.customer.update({ where: { id: customer.id }, data: { lastLoginAt: new Date(Math.min(last.createdAt.getTime() + int(0, 20) * DAY, NOW)) } });
+    const last = await prisma.order.findFirst({
+      where: { customerId: customer.id },
+      orderBy: { createdAt: 'desc' },
+      select: { createdAt: true },
+    });
+    if (last)
+      await prisma.customer.update({
+        where: { id: customer.id },
+        data: {
+          lastLoginAt: new Date(
+            Math.min(last.createdAt.getTime() + int(0, 20) * DAY, NOW),
+          ),
+        },
+      });
   }
 
   // ------------------------------------------------- staff activity & audit
@@ -988,10 +1520,33 @@ async function seedHistory(ctx: {
       const date = new Date(NOW - d * DAY);
       if ([0, 6].includes(date.getUTCDay()) && !chance(0.15)) continue;
       if (!chance(0.8)) continue;
-      const at = new Date(Math.min(date.setUTCHours(7, int(0, 90), 0, 0), NOW - HOUR));
+      const at = new Date(
+        Math.min(date.setUTCHours(7, int(0, 90), 0, 0), NOW - HOUR),
+      );
       const ip = `10.0.${int(0, 3)}.${int(2, 250)}`;
-      activity.push({ userId: user.id, action: 'auth.login', metadata: { ip, userAgent: pick(['Chrome 131 / Windows', 'Safari 18 / macOS', 'Firefox 133 / Ubuntu']) }, createdAt: at });
-      audit.push({ actorId: user.id, action: 'auth.login', module: 'auth', targetId: user.id, targetLabel: user.email, metadata: {}, ip, createdAt: at });
+      activity.push({
+        userId: user.id,
+        action: 'auth.login',
+        metadata: {
+          ip,
+          userAgent: pick([
+            'Chrome 131 / Windows',
+            'Safari 18 / macOS',
+            'Firefox 133 / Ubuntu',
+          ]),
+        },
+        createdAt: at,
+      });
+      audit.push({
+        actorId: user.id,
+        action: 'auth.login',
+        module: 'auth',
+        targetId: user.id,
+        targetLabel: user.email,
+        metadata: {},
+        ip,
+        createdAt: at,
+      });
     }
   }
   await prisma.userActivity.createMany({ data: activity });
@@ -999,51 +1554,177 @@ async function seedHistory(ctx: {
   const catalogEdits = [
     () => {
       const p = pick(sellable);
-      return { module: 'products', action: 'update', targetId: p.id, targetLabel: p.def.name, metadata: { fields: ['basePrice', 'discountPrice'], basePrice: p.def.price } };
+      return {
+        module: 'products',
+        action: 'update',
+        targetId: p.id,
+        targetLabel: p.def.name,
+        metadata: {
+          fields: ['basePrice', 'discountPrice'],
+          basePrice: p.def.price,
+        },
+      };
     },
     () => {
       const p = pick(sellable);
-      return { module: 'products', action: 'update', targetId: p.id, targetLabel: p.def.name, metadata: { fields: ['description', 'images'] } };
+      return {
+        module: 'products',
+        action: 'update',
+        targetId: p.id,
+        targetLabel: p.def.name,
+        metadata: { fields: ['description', 'images'] },
+      };
     },
     () => {
       const p = pick(sellable);
-      return { module: 'inventory', action: 'update', targetId: p.id, targetLabel: p.def.sku, metadata: { type: 'adjustment', reason: 'Inventarizim' } };
+      return {
+        module: 'inventory',
+        action: 'update',
+        targetId: p.id,
+        targetLabel: p.def.sku,
+        metadata: { type: 'adjustment', reason: 'Inventarizim' },
+      };
     },
-    () => ({ module: 'coupons', action: 'update', targetLabel: pick(COUPONS).code, metadata: { fields: ['endsAt'] } }),
-    () => ({ module: 'reviews', action: 'approve', targetLabel: 'Vlerësim produkti', metadata: { status: 'approved' } }),
-    () => ({ module: pick(['orders', 'products', 'customers', 'inventory']), action: 'export', metadata: { format: 'csv' } }),
-    () => ({ module: 'settings', action: 'update', targetLabel: 'Cilësimet e dyqanit', metadata: { fields: ['orderApprovalThreshold'] } }),
-    () => ({ module: 'customers', action: 'update', targetLabel: pick(customers).name, metadata: { fields: ['status'] } }),
+    () => ({
+      module: 'coupons',
+      action: 'update',
+      targetLabel: pick(COUPONS).code,
+      metadata: { fields: ['endsAt'] },
+    }),
+    () => ({
+      module: 'reviews',
+      action: 'approve',
+      targetLabel: 'Vlerësim produkti',
+      metadata: { status: 'approved' },
+    }),
+    () => ({
+      module: pick(['orders', 'products', 'customers', 'inventory']),
+      action: 'export',
+      metadata: { format: 'csv' },
+    }),
+    () => ({
+      module: 'settings',
+      action: 'update',
+      targetLabel: 'Cilësimet e dyqanit',
+      metadata: { fields: ['orderApprovalThreshold'] },
+    }),
+    () => ({
+      module: 'customers',
+      action: 'update',
+      targetLabel: pick(customers).name,
+      metadata: { fields: ['status'] },
+    }),
   ];
   for (let i = 0; i < 160; i += 1) {
     const at = new Date(NOW - int(10, 60 * 24 * 60) * 60 * 1000);
-    audit.push({ actorId: pick(activeStaff.filter((u) => !staffEmails('Intern').includes(u.email))).id, ...pick(catalogEdits)(), ip: `10.0.${int(0, 3)}.${int(2, 250)}`, createdAt: at });
+    audit.push({
+      actorId: pick(
+        activeStaff.filter((u) => !staffEmails('Intern').includes(u.email)),
+      ).id,
+      ...pick(catalogEdits)(),
+      ip: `10.0.${int(0, 3)}.${int(2, 250)}`,
+      createdAt: at,
+    });
   }
   audit.push(
-    { actorId: managers[0].id, action: 'create', module: 'coupons', targetLabel: 'FESTAT15', metadata: { type: 'PERCENTAGE', value: 15 }, createdAt: daysAgo(12) },
-    { actorId: managers[0].id, action: 'create', module: 'coupons', targetLabel: 'BLACKFRIDAY30', metadata: { type: 'PERCENTAGE', value: 30 }, createdAt: daysAgo(25) },
-    { actorId: users[0].id, action: 'manage', module: 'users', targetLabel: `petrit.ahmeti@${DOMAIN}`, metadata: { status: 'SUSPENDED', reason: 'Shkelje të përsëritura të rregullores' }, createdAt: daysAgo(35) },
-    { actorId: users[0].id, action: 'manage', module: 'users', targetLabel: `jehona.halili@${DOMAIN}`, metadata: { status: 'DEACTIVATED', reason: 'Largohet nga kompania' }, createdAt: daysAgo(62) },
-    { actorId: users[0].id, action: 'update', module: 'shipping', targetLabel: 'INTL', metadata: { active: false }, createdAt: daysAgo(18) },
+    {
+      actorId: managers[0].id,
+      action: 'create',
+      module: 'coupons',
+      targetLabel: 'FESTAT15',
+      metadata: { type: 'PERCENTAGE', value: 15 },
+      createdAt: daysAgo(12),
+    },
+    {
+      actorId: managers[0].id,
+      action: 'create',
+      module: 'coupons',
+      targetLabel: 'BLACKFRIDAY30',
+      metadata: { type: 'PERCENTAGE', value: 30 },
+      createdAt: daysAgo(25),
+    },
+    {
+      actorId: users[0].id,
+      action: 'manage',
+      module: 'users',
+      targetLabel: `petrit.ahmeti@${DOMAIN}`,
+      metadata: {
+        status: 'SUSPENDED',
+        reason: 'Shkelje të përsëritura të rregullores',
+      },
+      createdAt: daysAgo(35),
+    },
+    {
+      actorId: users[0].id,
+      action: 'manage',
+      module: 'users',
+      targetLabel: `jehona.halili@${DOMAIN}`,
+      metadata: { status: 'DEACTIVATED', reason: 'Largohet nga kompania' },
+      createdAt: daysAgo(62),
+    },
+    {
+      actorId: users[0].id,
+      action: 'update',
+      module: 'shipping',
+      targetLabel: 'INTL',
+      metadata: { active: false },
+      createdAt: daysAgo(18),
+    },
   );
   for (let start = 0; start < audit.length; start += 1000) {
-    await prisma.auditLog.createMany({ data: audit.slice(start, start + 1000) });
+    await prisma.auditLog.createMany({
+      data: audit.slice(start, start + 1000),
+    });
   }
 
   // A few broadcast notices for the admin bell.
   const notices: Array<[string, string, string, number]> = [
-    ['Përmbledhje e Black Friday', 'Fundjava e Black Friday përfundoi. Shih panelin për shitjet sipas ditëve.', 'dashboard', 14],
-    ['Mallra në ardhje në Tiranë', 'Një kontejner me 1.200 copë arrin në TIR të enjten.', 'inventory', 2],
-    ['Vonesë e transportuesit', `${COURIER} njofton vonesa 1-ditore për dërgesat në Shqipëri këtë javë.`, 'orders', 1],
-    ['Anëtare e re e ekipit', 'Arta Zeqiri iu bashkua ekipit të depos.', 'users', 40],
+    [
+      'Përmbledhje e Black Friday',
+      'Fundjava e Black Friday përfundoi. Shih panelin për shitjet sipas ditëve.',
+      'dashboard',
+      14,
+    ],
+    [
+      'Mallra në ardhje në Tiranë',
+      'Një kontejner me 1.200 copë arrin në TIR të enjten.',
+      'inventory',
+      2,
+    ],
+    [
+      'Vonesë e transportuesit',
+      `${COURIER} njofton vonesa 1-ditore për dërgesat në Shqipëri këtë javë.`,
+      'orders',
+      1,
+    ],
+    [
+      'Anëtare e re e ekipit',
+      'Arta Zeqiri iu bashkua ekipit të depos.',
+      'users',
+      40,
+    ],
   ];
   for (const [title, body, module, age] of notices) {
     const at = daysAgo(age);
-    notifications.push({ title, body, module, status: age > 3 ? 'READ' : 'UNREAD', readAt: age > 3 ? at : null, createdAt: at, updatedAt: at });
+    notifications.push({
+      title,
+      body,
+      module,
+      status: age > 3 ? 'READ' : 'UNREAD',
+      readAt: age > 3 ? at : null,
+      createdAt: at,
+      updatedAt: at,
+    });
   }
   await prisma.notification.createMany({ data: notifications });
 
-  return { orders: created, movements: movements.length, reviews: reviews.length, notifications: notifications.length, audit: audit.length };
+  return {
+    orders: created,
+    movements: movements.length,
+    reviews: reviews.length,
+    notifications: notifications.length,
+    audit: audit.length,
+  };
 }
 
 // ------------------------------------------------------------------- main
@@ -1051,7 +1732,9 @@ async function seedHistory(ctx: {
 async function main() {
   // Demo accounts all use a public password: never create them in production.
   if (process.env.NODE_ENV === 'production') {
-    throw new Error('The demo seed does not run in production. Use: node dist/scripts/bootstrap.js');
+    throw new Error(
+      'The demo seed does not run in production. Use: node dist/scripts/bootstrap.js',
+    );
   }
   const passwordHash = await argon2.hash('password123');
   const roleByName = await seedRoles();
@@ -1078,10 +1761,19 @@ async function main() {
   });
 
   if (await prisma.order.findUnique({ where: { number: HISTORY_MARKER } })) {
-    console.log('Reference data refreshed. Order history already present, skipping generation.');
+    console.log(
+      'Reference data refreshed. Order history already present, skipping generation.',
+    );
     return;
   }
-  const stats = await seedHistory({ users, warehouses, products, customers, shipping, payments });
+  const stats = await seedHistory({
+    users,
+    warehouses,
+    products,
+    customers,
+    shipping,
+    payments,
+  });
   console.log(
     `Seeded ${COMPANY.storeName}: ${users.length} staff, ${customers.length} customers, ${products.length} products, ` +
       `${stats.orders} orders, ${stats.movements} stock movements, ${stats.reviews} reviews, ` +
