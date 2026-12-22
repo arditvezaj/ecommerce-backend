@@ -1,5 +1,7 @@
 # AG Market Backend
 
+[![CI](https://github.com/arditvezaj/ecommerce-backend/actions/workflows/ci.yml/badge.svg)](https://github.com/arditvezaj/ecommerce-backend/actions/workflows/ci.yml)
+
 Production-oriented NestJS REST API for the AG Market admin dashboard (Next.js) and
 the AG Market shopping app (React Native / Expo).
 
