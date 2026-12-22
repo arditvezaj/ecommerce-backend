@@ -28,6 +28,8 @@ import {
   ProductVariantDto,
   UpdateProductDto,
 } from './dto/product.dto';
+import { cleanTranslations } from '../common/i18n/clean-translations';
+import { PRODUCT_TEXT } from '../common/i18n/localize';
 import { err, invalid, t } from '../common/i18n/translate';
 
 const SORT_FIELDS = {
@@ -115,6 +117,11 @@ export class ProductsService {
         discountPrice: dto.discountPrice,
         costPrice: dto.costPrice,
         taxRate: dto.taxRate ?? 0,
+        barcode:
+          dto.barcode?.trim() || (dto.barcode === undefined ? undefined : null),
+        weightGrams: dto.weightGrams,
+        taxClass: dto.taxClass?.trim().toLowerCase() || undefined,
+        translations: cleanTranslations(dto.translations, PRODUCT_TEXT),
         stock,
         lowStockThreshold: dto.lowStockThreshold ?? 5,
         trackInventory: dto.trackInventory ?? true,
@@ -191,6 +198,12 @@ export class ProductsService {
           discountPrice: dto.discountPrice,
           costPrice: dto.costPrice,
           taxRate: dto.taxRate,
+          barcode:
+            dto.barcode?.trim() ||
+            (dto.barcode === undefined ? undefined : null),
+          weightGrams: dto.weightGrams,
+          taxClass: dto.taxClass?.trim().toLowerCase() || undefined,
+          translations: cleanTranslations(dto.translations, PRODUCT_TEXT),
           stock,
           lowStockThreshold: dto.lowStockThreshold,
           trackInventory: dto.trackInventory,
@@ -308,6 +321,9 @@ export class ProductsService {
             value: (row) => row.category?.name,
           },
           { key: 'brand', header: 'Brand', value: (row) => row.brand?.name },
+          { key: 'barcode', header: 'Barcode' },
+          { key: 'weightGrams', header: 'Weight Grams' },
+          { key: 'taxRate', header: 'Tax Rate' },
           { key: 'featured', header: 'Featured' },
           { key: 'createdAt', header: 'Created At' },
         ],
@@ -511,6 +527,10 @@ export class ProductsService {
       options: options as Prisma.InputJsonValue,
       price: variant.price,
       stock: variant.stock ?? 0,
+      // Not sent = unchanged; clients that don't know barcodes keep them.
+      barcode:
+        variant.barcode?.trim() ||
+        (variant.barcode === undefined ? undefined : null),
     };
   }
 
@@ -557,6 +577,12 @@ export class ProductsService {
             { sku: search },
             { slug: search },
             { description: search },
+            { barcode: search },
+            {
+              variants: {
+                some: { OR: [{ sku: search }, { barcode: search }] },
+              },
+            },
           ]
         : undefined,
     };

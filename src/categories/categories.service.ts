@@ -20,6 +20,8 @@ import {
   CreateCategoryDto,
   UpdateCategoryDto,
 } from './dto/category.dto';
+import { cleanTranslations } from '../common/i18n/clean-translations';
+import { CATEGORY_TEXT } from '../common/i18n/localize';
 import { err } from '../common/i18n/translate';
 
 @Injectable()
@@ -97,6 +99,7 @@ export class CategoriesService {
         parentId: dto.parentId,
         active: dto.active ?? true,
         displayOrder: dto.displayOrder ?? 0,
+        translations: cleanTranslations(dto.translations, CATEGORY_TEXT),
       },
     });
     await this.audit.write({
@@ -124,6 +127,7 @@ export class CategoriesService {
         parentId: dto.parentId,
         active: dto.active,
         displayOrder: dto.displayOrder,
+        translations: cleanTranslations(dto.translations, CATEGORY_TEXT),
       },
     });
     await this.audit.write({

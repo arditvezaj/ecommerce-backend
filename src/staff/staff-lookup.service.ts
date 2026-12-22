@@ -6,8 +6,8 @@ import { PermissionsService } from '../permissions/permissions.service';
 import { PrismaService } from '../prisma/prisma.service';
 
 /**
- * Resolves a scanned or typed code in the staff app. Product barcodes are the
- * product or variant SKU; order labels carry the order number. Only kinds the
+ * Resolves a scanned or typed code in the staff app: the barcode or SKU of a
+ * product or variant; order labels carry the order number. Only kinds the
  * caller may view are searched.
  */
 @Injectable()
@@ -49,7 +49,12 @@ export class StaffLookupService {
 
     if (canProducts) {
       const variant = await this.prisma.productVariant.findFirst({
-        where: { sku: { equals: code, mode: 'insensitive' } },
+        where: {
+          OR: [
+            { sku: { equals: code, mode: 'insensitive' } },
+            { barcode: code },
+          ],
+        },
         select: {
           id: true,
           name: true,
@@ -61,7 +66,12 @@ export class StaffLookupService {
       const product = await this.prisma.product.findFirst({
         where: variant
           ? { id: variant.productId }
-          : { sku: { equals: code, mode: 'insensitive' } },
+          : {
+              OR: [
+                { sku: { equals: code, mode: 'insensitive' } },
+                { barcode: code },
+              ],
+            },
         include: {
           images: { orderBy: { position: 'asc' }, take: 1 },
           variants: {
@@ -77,6 +87,7 @@ export class StaffLookupService {
             id: product.id,
             name: product.name,
             sku: product.sku,
+            barcode: product.barcode,
             status: product.status.toLowerCase(),
             imageUrl: product.images[0]?.url ?? null,
             price: toNumber(product.discountPrice ?? product.basePrice),

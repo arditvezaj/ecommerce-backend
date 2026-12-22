@@ -13,6 +13,7 @@ import {
   IsUrl,
   IsUUID,
   Max,
+  MaxLength,
   Min,
   ValidateNested,
 } from 'class-validator';
@@ -93,6 +94,13 @@ export class ProductVariantDto {
   @IsInt()
   @Min(0)
   stock?: number;
+
+  /** EAN/UPC of this option; empty clears it. */
+  @EmptyToNull()
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  barcode?: string | null;
 }
 
 export class CreateProductDto {
@@ -170,6 +178,30 @@ export class CreateProductDto {
   @IsOptional()
   @IsBoolean()
   trackInventory?: boolean;
+
+  /** EAN/UPC printed on the product; empty clears it. */
+  @EmptyToNull()
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  barcode?: string | null;
+
+  /** Used by weight-based shipping rates. */
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  weightGrams?: number | null;
+
+  /** Which tax rule applies in DESTINATION tax mode, e.g. "standard", "reduced". */
+  @IsOptional()
+  @IsString()
+  @MaxLength(40)
+  taxClass?: string;
+
+  /** `{ "de": { "name", "shortDescription", "description", "seoTitle", "seoDescription" } }`; null clears. */
+  @IsOptional()
+  @IsObject()
+  translations?: Record<string, unknown> | null;
 
   @EmptyToNull()
   @IsOptional()

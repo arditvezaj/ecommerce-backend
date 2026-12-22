@@ -3,6 +3,7 @@ import { Transform } from 'class-transformer';
 import {
   IsBoolean,
   IsInt,
+  IsObject,
   IsOptional,
   IsString,
   IsUrl,
@@ -45,6 +46,11 @@ export class CreateCategoryDto {
   @IsInt()
   @Min(0)
   displayOrder?: number;
+
+  /** `{ "de": { "name", "description" } }`; null clears. */
+  @IsOptional()
+  @IsObject()
+  translations?: Record<string, unknown> | null;
 }
 
 export class UpdateCategoryDto extends PartialType(CreateCategoryDto) {}
