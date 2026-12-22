@@ -45,6 +45,9 @@ maybe('invoices against Postgres (e2e)', () => {
   const clean = async () => {
     await prisma.emailJob.deleteMany({});
     await prisma.invoice.deleteMany({});
+    // Left by the other database suites; they keep their order from being deleted.
+    await prisma.refund.deleteMany({});
+    await prisma.returnRequest.deleteMany({});
     await prisma.orderItem.deleteMany({});
     await prisma.order.deleteMany({});
     await prisma.customer.deleteMany({
