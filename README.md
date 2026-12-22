@@ -1,5 +1,7 @@
 # Ecommerce Admin Backend
 
+[![CI](https://github.com/arditvezaj/ecommerce-backend/actions/workflows/ci.yml/badge.svg)](https://github.com/arditvezaj/ecommerce-backend/actions/workflows/ci.yml)
+
 Production-oriented NestJS REST API for a Next.js ecommerce admin dashboard and a
 React Native (Expo) customer shopping app.
 
