@@ -2,6 +2,13 @@ import { Module } from '@nestjs/common';
 import { JwtModule } from '@nestjs/jwt';
 import { PassportModule } from '@nestjs/passport';
 import { AuditLogsModule } from '../audit-logs/audit-logs.module';
+import {
+  AccountController,
+  StoreGiftCardsController,
+} from './account/account.controller';
+import { AccountService } from './account/account.service';
+import { CustomerRemindersService } from './account/customer-reminders.service';
+import { SocialIdentityService } from './auth/social-identity.service';
 import { AddressesController } from './addresses/addresses.controller';
 import { AddressesService } from './addresses/addresses.service';
 import { CustomerAuthCodesService } from './auth/customer-auth-codes.service';
@@ -29,6 +36,13 @@ import {
 import { StoreNotificationsController } from './notifications/store-notifications.controller';
 import { StoreNotificationsService } from './notifications/store-notifications.service';
 import { GuestOrdersController } from './orders/guest-orders.controller';
+import {
+  GuestReturnsController,
+  StoreReturnsController,
+} from './orders/store-returns.controller';
+import { StoreUploadsController } from './common/store-uploads.controller';
+import { OrderDocumentsService } from '../orders/order-documents.service';
+import { ReturnsService } from '../orders/returns.service';
 import { StoreOrdersController } from './orders/store-orders.controller';
 import { StoreOrdersService } from './orders/store-orders.service';
 import { StoreReviewsController } from './reviews/store-reviews.controller';
@@ -50,6 +64,11 @@ import { WishlistService } from './wishlist/wishlist.service';
     CheckoutController,
     StoreOrdersController,
     GuestOrdersController,
+    StoreReturnsController,
+    GuestReturnsController,
+    StoreUploadsController,
+    AccountController,
+    StoreGiftCardsController,
     StoreInvoicesController,
     StoreInvoiceLinksController,
     AddressesController,
@@ -76,8 +95,19 @@ import { WishlistService } from './wishlist/wishlist.service';
     LogoLoader,
     InvoicesService,
     OrderEmailService,
+    OrderDocumentsService,
+    ReturnsService,
+    AccountService,
+    CustomerRemindersService,
+    SocialIdentityService,
   ],
-  /** The dashboard's order invoice download (OrdersModule) reuses it. */
-  exports: [InvoicesService],
+  /** Shared with the staff order endpoints (OrdersModule). */
+  exports: [
+    InvoicesService,
+    CheckoutService,
+    PricingService,
+    ReturnsService,
+    OrderDocumentsService,
+  ],
 })
 export class StoreModule {}
