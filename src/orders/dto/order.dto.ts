@@ -1,13 +1,17 @@
 import { Transform } from 'class-transformer';
 import {
   IsArray,
+  IsBoolean,
+  IsDateString,
   IsIn,
   IsOptional,
   IsString,
   IsUUID,
   MaxLength,
+  MinLength,
 } from 'class-validator';
 import { Alias } from '../../common/decorators/alias.decorator';
+import { ToBoolean } from '../../common/decorators/to-boolean.decorator';
 import { PaginationQueryDto } from '../../common/dto/pagination-query.dto';
 
 export const ORDER_STATUSES = [
@@ -53,11 +57,52 @@ export class OrderQueryDto extends PaginationQueryDto {
   @IsOptional()
   @IsUUID()
   customerId?: string;
+
+  /** `true`: only orders with an open refund request (manager approvals). */
+  @IsOptional()
+  @ToBoolean()
+  @IsBoolean()
+  refundRequested?: boolean;
+
+  /** `true`: only orders held by the approval threshold. */
+  @IsOptional()
+  @ToBoolean()
+  @IsBoolean()
+  awaitingApproval?: boolean;
+
+  @IsOptional()
+  @IsUUID()
+  assignedToId?: string;
+
+  @IsOptional()
+  @IsIn(['store', 'staff'])
+  source?: string;
+
+  /** Created from (inclusive) / to (exclusive), ISO dates. */
+  @IsOptional()
+  @IsDateString()
+  from?: string;
+
+  @IsOptional()
+  @IsDateString()
+  to?: string;
+}
+
+export class RefundRequestDto {
+  @IsString()
+  @MinLength(3)
+  @MaxLength(1000)
+  reason!: string;
 }
 
 export class UpdateOrderStatusDto {
   @IsIn(ORDER_STATUS_INPUTS)
   status!: string;
+
+  /** With `delivered`: the cash was collected, so also record the payment. */
+  @IsOptional()
+  @IsBoolean()
+  paymentReceived?: boolean;
 
   /** Timeline note; falls back to `internalNotes` when omitted. */
   @IsOptional()

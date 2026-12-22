@@ -17,7 +17,7 @@
 3. Open Swagger:
 
    ```text
-   http://localhost:3000/docs
+   http://localhost:4000/docs
    ```
 
 The Docker API service runs migrations and seed data automatically.
@@ -60,20 +60,22 @@ The Docker API service runs migrations and seed data automatically.
 
 All seeded users use `password123`.
 
-- `admin@example.test` (Administrator)
-- `manager@example.test` (Manager)
-- `worker@example.test` (Worker)
-- `customer@example.test` (mobile app customer with order history, wishlist and cart)
+- `admin@ag-market.com` (Administrator)
+- `manager@ag-market.com` (Manager)
+- `worker@ag-market.com` (Worker)
+- `intern@ag-market.com` (Intern, read-only)
+- `customer@ag-market.com` (mobile app customer with order history, wishlist and cart)
 
 ## Demo Data
 
-`pnpm db:seed` builds a demo company, **Northwind Outfitters**, from
-`prisma/seed-data.ts`:
+`pnpm db:seed` builds a demo company, **AG Market** (Prishtinë, prices in EUR), from
+`prisma/seed-data.ts`. All content (products, categories, customers, reviews,
+order timelines, notifications) is in Albanian, and every email uses `ag-market.com`:
 
 - 13 staff across all roles (including one suspended and one deactivated account)
 - 4 warehouses (one inactive), 6 parent categories with 18 subcategories, 11 brands
 - 49 products with size/color variants, photos, discounts, and edge cases (draft, archived, out of stock, low stock, untracked gift card)
-- 90 customers with addresses across HU, AT, DE, CZ and SK
+- 90 customers with addresses across Kosovo (XK), Albania (AL) and North Macedonia (MK)
 - About 480 orders over the last 150 days, covering every status, coupon usage, Black Friday and holiday peaks, and full timelines
 - A consistent stock ledger: product and variant stock equals the warehouse inventory, which equals the last stock movement
 - Reviews in every moderation state, wishlists, carts, push tokens, notifications, staff logins and an audit trail
@@ -90,8 +92,8 @@ reset the database with `pnpm prisma migrate reset`.
 Runtime docs:
 
 ```text
-http://localhost:3000/docs
-http://localhost:3000/docs-json
+http://localhost:4000/docs
+http://localhost:4000/docs-json
 ```
 
 Static OpenAPI JSON:
@@ -112,7 +114,7 @@ Set the Next.js admin dashboard to REST mode:
 
 ```env
 NEXT_PUBLIC_API_MODE=rest
-NEXT_PUBLIC_API_BASE_URL=http://localhost:3000
+NEXT_PUBLIC_API_BASE_URL=http://localhost:4000
 ```
 
 ## Recommended Continuation
@@ -121,4 +123,10 @@ NEXT_PUBLIC_API_BASE_URL=http://localhost:3000
 2. Store the returned `accessToken` and send it as `Authorization: Bearer <token>`.
 3. Use `/auth/refresh` before `accessTokenExpiresAt` to rotate refresh tokens.
 4. Connect frontend service methods to the REST endpoints in `docs/openapi.json`.
-5. Add database-backed e2e tests later with a disposable Postgres container for full CRUD verification.
+5. Run the database tests against a throwaway database (never one you need:
+   they create and delete rows):
+
+```bash
+DATABASE_URL=<url> pnpm db:deploy && DATABASE_URL=<url> pnpm db:seed
+TEST_DATABASE_URL=<url> pnpm test:e2e --runInBand
+```

@@ -16,6 +16,7 @@ import { resolveOrderBy } from '../common/utils/sort';
 import { bulkResult } from '../common/utils/bulk';
 import { PrismaService } from '../prisma/prisma.service';
 import { BrandQueryDto, CreateBrandDto, UpdateBrandDto } from './dto/brand.dto';
+import { err } from '../common/i18n/translate';
 
 @Injectable()
 export class BrandsService {
@@ -66,7 +67,7 @@ export class BrandsService {
       where: { id },
       include: { _count: { select: { products: true } } },
     });
-    if (!brand) throw new NotFoundException('Brand not found.');
+    if (!brand) throw new NotFoundException(err('brand.notFound'));
     return this.present(brand);
   }
 
@@ -119,14 +120,12 @@ export class BrandsService {
 
   async delete(id: string, force: boolean, audit: AuditLogInput) {
     const brand = await this.prisma.brand.findUnique({ where: { id } });
-    if (!brand) throw new NotFoundException('Brand not found.');
+    if (!brand) throw new NotFoundException(err('brand.notFound'));
     const referenced = await this.prisma.product.count({
       where: { brandId: id },
     });
     if (referenced > 0 && !force) {
-      throw new ConflictException(
-        'Brand is referenced by products. Pass force=true to detach products before deletion.',
-      );
+      throw new ConflictException(err('brand.inUse'));
     }
     await this.prisma.$transaction(async (tx) => {
       if (force) {

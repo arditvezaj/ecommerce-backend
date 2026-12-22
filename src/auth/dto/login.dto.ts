@@ -1,8 +1,14 @@
 import { ApiProperty } from '@nestjs/swagger';
-import { IsEmail, IsString, MinLength } from 'class-validator';
+import {
+  IsEmail,
+  IsOptional,
+  IsString,
+  MaxLength,
+  MinLength,
+} from 'class-validator';
 
 export class LoginDto {
-  @ApiProperty({ example: 'admin@example.test' })
+  @ApiProperty({ example: 'admin@ag-market.com' })
   @IsEmail()
   email!: string;
 
@@ -10,4 +16,13 @@ export class LoginDto {
   @IsString()
   @MinLength(8)
   password!: string;
+
+  /**
+   * Authenticator or recovery code. Needed when login answers 401 with
+   * errorKey auth.twoFactorRequired.
+   */
+  @IsOptional()
+  @IsString()
+  @MaxLength(20)
+  twoFactorCode?: string;
 }

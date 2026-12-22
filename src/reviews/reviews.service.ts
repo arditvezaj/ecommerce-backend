@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { AuditLogsService } from '../audit-logs/audit-logs.service';
 import type { AuditLogInput } from '../audit-logs/audit-log.types';
@@ -10,7 +10,9 @@ import {
   toSkipTake,
 } from '../common/utils/pagination';
 import { resolveOrderBy } from '../common/utils/sort';
+import { CustomerNotifierService } from '../push/customer-notifier.service';
 import { PrismaService } from '../prisma/prisma.service';
+import { err } from '../common/i18n/translate';
 
 const SORT_FIELDS = {
   productName: (direction: 'asc' | 'desc') => ({
@@ -36,6 +38,7 @@ export class ReviewsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly audit: AuditLogsService,
+    @Optional() private readonly notifier?: CustomerNotifierService,
   ) {}
 
   async list(query: ReviewQueryDto) {
@@ -61,7 +64,7 @@ export class ReviewsService {
       where: { id },
       include: { product: true },
     });
-    if (!review) throw new NotFoundException('Review not found.');
+    if (!review) throw new NotFoundException(err('review.notFound'));
     return this.present(review);
   }
 
@@ -132,6 +135,42 @@ export class ReviewsService {
       targetLabel: review.title ?? review.customerName,
       metadata: { status },
     });
+    return this.present(review);
+  }
+
+  async reply(id: string, text: string, audit: AuditLogInput) {
+    const current = await this.get(id);
+    const reply = text.trim() || null;
+    const review = await this.prisma.review.update({
+      where: { id },
+      data: {
+        reply,
+        repliedAt: reply ? new Date() : null,
+        repliedById: reply ? audit.actorId : null,
+      },
+      include: { product: true },
+    });
+    await this.audit.write({
+      ...audit,
+      action: 'update',
+      module: 'reviews',
+      targetId: id,
+      targetLabel: review.title ?? review.customerName,
+      metadata: { reply: Boolean(reply) },
+    });
+    // The first answer only; corrections are silent.
+    if (reply && !current.reply && review.customerId) {
+      await this.notifier
+        ?.notify(review.customerId, {
+          text: {
+            key: 'reviewReply',
+            params: { name: review.product?.name ?? '' },
+          },
+          module: 'reviews',
+          targetId: review.productId ?? undefined,
+        })
+        .catch(() => undefined);
+    }
     return this.present(review);
   }
 

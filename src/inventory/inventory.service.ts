@@ -24,6 +24,7 @@ import {
   StockAdjustmentDto,
   UpdateWarehouseDto,
 } from './dto/inventory.dto';
+import { err } from '../common/i18n/translate';
 
 const ITEM_SORT_FIELDS = {
   productName: (direction: 'asc' | 'desc') => ({
@@ -75,7 +76,7 @@ export class InventoryService {
       where: { id },
       include: this.itemInclude,
     });
-    if (!item) throw new NotFoundException('Inventory item not found.');
+    if (!item) throw new NotFoundException(err('inventory.itemNotFound'));
     return this.presentItem(item);
   }
 
@@ -88,7 +89,7 @@ export class InventoryService {
       where: { id },
       include: { _count: { select: { inventoryItems: true } } },
     });
-    if (!warehouse) throw new NotFoundException('Warehouse not found.');
+    if (!warehouse) throw new NotFoundException(err('warehouse.notFound'));
     return warehouse;
   }
 
@@ -145,9 +146,7 @@ export class InventoryService {
       select: { defaultWarehouseId: true },
     });
     if (settings?.defaultWarehouseId === id) {
-      throw new ConflictException(
-        'This is the default warehouse. Choose another default in settings first.',
-      );
+      throw new ConflictException(err('warehouse.isDefault'));
     }
     const [stocked, history] = await Promise.all([
       this.prisma.inventoryItem.count({
@@ -156,14 +155,10 @@ export class InventoryService {
       this.prisma.stockMovement.count({ where: { warehouseId: id } }),
     ]);
     if (stocked > 0) {
-      throw new ConflictException(
-        'Warehouse still holds stock. Move or adjust it to zero first.',
-      );
+      throw new ConflictException(err('warehouse.hasStock'));
     }
     if (history > 0) {
-      throw new ConflictException(
-        'Warehouse has stock movement history. Deactivate it instead of deleting.',
-      );
+      throw new ConflictException(err('warehouse.hasHistory'));
     }
 
     await this.prisma.$transaction(async (tx) => {
@@ -212,7 +207,7 @@ export class InventoryService {
     audit: AuditLogInput,
   ) {
     if (!dto.productId && !dto.variantId) {
-      throw new BadRequestException('productId or variantId is required.');
+      throw new BadRequestException(err('inventory.targetRequired'));
     }
 
     const mayOverrideNegative =
@@ -220,9 +215,7 @@ export class InventoryService {
       this.permissions.hasPermission(user.permissions, 'inventory', 'manage');
 
     if (dto.allowNegative && !mayOverrideNegative) {
-      throw new ForbiddenException(
-        'Only administrators can override negative stock protection.',
-      );
+      throw new ForbiddenException(err('inventory.overrideAdminOnly'));
     }
 
     const type = REASON_MOVEMENT_TYPE[dto.reason ?? ''] ?? 'ADJUSTMENT';
@@ -245,9 +238,7 @@ export class InventoryService {
       const quantityAfter = quantityBefore + dto.quantityDelta;
 
       if (quantityAfter < 0 && !dto.allowNegative) {
-        throw new BadRequestException(
-          'Stock may not go below zero without admin override.',
-        );
+        throw new BadRequestException(err('inventory.negativeStock'));
       }
 
       const item = existing
@@ -433,7 +424,7 @@ export class InventoryService {
   ) {
     if (productId) return productId;
     if (!variantId)
-      throw new BadRequestException('productId or variantId is required.');
+      throw new BadRequestException(err('inventory.targetRequired'));
     const variant = await tx.productVariant.findUniqueOrThrow({
       where: { id: variantId },
     });
@@ -476,10 +467,12 @@ export class InventoryService {
 
     await tx.product.update({
       where: { id: productId },
-      data: {
-        stock,
-        availability: stock <= 0 ? 'OUT_OF_STOCK' : 'AVAILABLE',
-      },
+      data: { stock },
+    });
+    // UNAVAILABLE is set by an admin; a stock change must not undo it.
+    await tx.product.updateMany({
+      where: { id: productId, availability: { not: 'UNAVAILABLE' } },
+      data: { availability: stock <= 0 ? 'OUT_OF_STOCK' : 'AVAILABLE' },
     });
   }
 

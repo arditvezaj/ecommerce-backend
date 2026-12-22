@@ -28,6 +28,9 @@ import {
   ProductVariantDto,
   UpdateProductDto,
 } from './dto/product.dto';
+import { cleanTranslations } from '../common/i18n/clean-translations';
+import { PRODUCT_TEXT } from '../common/i18n/localize';
+import { err, invalid, t } from '../common/i18n/translate';
 
 const SORT_FIELDS = {
   name: 'name',
@@ -86,7 +89,7 @@ export class ProductsService {
       where: { id },
       include: this.include,
     });
-    if (!product) throw new NotFoundException('Product not found.');
+    if (!product) throw new NotFoundException(err('product.notFound'));
     return this.present(product);
   }
 
@@ -114,6 +117,11 @@ export class ProductsService {
         discountPrice: dto.discountPrice,
         costPrice: dto.costPrice,
         taxRate: dto.taxRate ?? 0,
+        barcode:
+          dto.barcode?.trim() || (dto.barcode === undefined ? undefined : null),
+        weightGrams: dto.weightGrams,
+        taxClass: dto.taxClass?.trim().toLowerCase() || undefined,
+        translations: cleanTranslations(dto.translations, PRODUCT_TEXT),
         stock,
         lowStockThreshold: dto.lowStockThreshold ?? 5,
         trackInventory: dto.trackInventory ?? true,
@@ -169,7 +177,7 @@ export class ProductsService {
         await tx.productImage.deleteMany({ where: { productId: id } });
       }
       if (dto.variants) {
-        await tx.productVariant.deleteMany({ where: { productId: id } });
+        await this.syncVariants(tx, id, dto.variants);
       }
 
       const updated = await tx.product.update({
@@ -190,6 +198,12 @@ export class ProductsService {
           discountPrice: dto.discountPrice,
           costPrice: dto.costPrice,
           taxRate: dto.taxRate,
+          barcode:
+            dto.barcode?.trim() ||
+            (dto.barcode === undefined ? undefined : null),
+          weightGrams: dto.weightGrams,
+          taxClass: dto.taxClass?.trim().toLowerCase() || undefined,
+          translations: cleanTranslations(dto.translations, PRODUCT_TEXT),
           stock,
           lowStockThreshold: dto.lowStockThreshold,
           trackInventory: dto.trackInventory,
@@ -198,13 +212,6 @@ export class ProductsService {
           brandId: this.optionalId(dto.brandId),
           images: dto.images
             ? { create: this.imageData(dto.images) }
-            : undefined,
-          variants: dto.variants
-            ? {
-                create: dto.variants.map((variant) =>
-                  this.variantData(variant),
-                ),
-              }
             : undefined,
         },
         include: this.include,
@@ -314,6 +321,9 @@ export class ProductsService {
             value: (row) => row.category?.name,
           },
           { key: 'brand', header: 'Brand', value: (row) => row.brand?.name },
+          { key: 'barcode', header: 'Barcode' },
+          { key: 'weightGrams', header: 'Weight Grams' },
+          { key: 'taxRate', header: 'Tax Rate' },
           { key: 'featured', header: 'Featured' },
           { key: 'createdAt', header: 'Created At' },
         ],
@@ -328,10 +338,9 @@ export class ProductsService {
       dto.basePrice !== undefined &&
       dto.discountPrice >= dto.basePrice
     ) {
-      throw new BadRequestException({
-        message: 'Validation failed.',
-        issues: ['discountPrice must be less than basePrice.'],
-      });
+      throw new BadRequestException(
+        invalid([t('product.discountNotBelowBase')]),
+      );
     }
 
     if (
@@ -340,10 +349,7 @@ export class ProductsService {
       dto.basePrice !== undefined &&
       dto.costPrice > dto.basePrice
     ) {
-      throw new BadRequestException({
-        message: 'Validation failed.',
-        issues: ['costPrice must be less than or equal to basePrice.'],
-      });
+      throw new BadRequestException(invalid([t('product.costAboveBase')]));
     }
   }
 
@@ -428,7 +434,7 @@ export class ProductsService {
 
   private async ensureExists(id: string) {
     const product = await this.prisma.product.findUnique({ where: { id } });
-    if (!product) throw new NotFoundException('Product not found.');
+    if (!product) throw new NotFoundException(err('product.notFound'));
     return product;
   }
 
@@ -459,6 +465,45 @@ export class ProductsService {
     });
   }
 
+  /**
+   * Makes the product's variants match the payload, pairing them by SKU.
+   * Existing rows are updated in place: deleting and recreating them would
+   * cascade to customers' cart lines, inventory and stock movements, and
+   * detach past order items from their variant.
+   */
+  private async syncVariants(
+    tx: Prisma.TransactionClient,
+    productId: string,
+    variants: ProductVariantDto[],
+  ) {
+    const existing = await tx.productVariant.findMany({
+      where: { productId },
+      select: { id: true, sku: true },
+    });
+    const unmatched = new Map(existing.map((row) => [row.sku, row.id]));
+    const changes = variants.map((variant) => {
+      const data = this.variantData(variant);
+      const id = unmatched.get(data.sku);
+      unmatched.delete(data.sku);
+      return { id, data };
+    });
+    if (unmatched.size) {
+      await tx.productVariant.deleteMany({
+        where: { id: { in: [...unmatched.values()] } },
+      });
+    }
+    for (const { id, data } of changes) {
+      if (id) {
+        await tx.productVariant.update({
+          where: { id },
+          data: { ...data, price: data.price ?? null },
+        });
+      } else {
+        await tx.productVariant.create({ data: { ...data, productId } });
+      }
+    }
+  }
+
   private optionalId(value: string | null | undefined) {
     if (value === undefined) return undefined;
     return value || null;
@@ -482,6 +527,10 @@ export class ProductsService {
       options: options as Prisma.InputJsonValue,
       price: variant.price,
       stock: variant.stock ?? 0,
+      // Not sent = unchanged; clients that don't know barcodes keep them.
+      barcode:
+        variant.barcode?.trim() ||
+        (variant.barcode === undefined ? undefined : null),
     };
   }
 
@@ -528,6 +577,12 @@ export class ProductsService {
             { sku: search },
             { slug: search },
             { description: search },
+            { barcode: search },
+            {
+              variants: {
+                some: { OR: [{ sku: search }, { barcode: search }] },
+              },
+            },
           ]
         : undefined,
     };

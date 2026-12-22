@@ -1,7 +1,5 @@
-import { Injectable, Logger, NotFoundException } from '@nestjs/common';
-import { ConfigService } from '@nestjs/config';
+import { Injectable, NotFoundException } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
-import { unlink } from 'fs/promises';
 import { AuditLogsService } from '../audit-logs/audit-logs.service';
 import type { AuditLogInput } from '../audit-logs/audit-log.types';
 import { bulkResult } from '../common/utils/bulk';
@@ -11,8 +9,10 @@ import {
   toSkipTake,
 } from '../common/utils/pagination';
 import { resolveOrderBy } from '../common/utils/sort';
+import { StorageService } from '../common/storage/storage.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { MediaQueryDto } from './dto/media.dto';
+import { err } from '../common/i18n/translate';
 
 const SORT_FIELDS = {
   filename: 'filename',
@@ -23,11 +23,9 @@ const SORT_FIELDS = {
 
 @Injectable()
 export class MediaService {
-  private readonly logger = new Logger(MediaService.name);
-
   constructor(
     private readonly prisma: PrismaService,
-    private readonly config: ConfigService,
+    private readonly storage: StorageService,
     private readonly audit: AuditLogsService,
   ) {}
 
@@ -37,15 +35,11 @@ export class MediaService {
     uploadedById: string,
     audit?: AuditLogInput,
   ) {
-    const baseUrl =
-      this.config.get<string>('PUBLIC_BASE_URL') ?? 'http://localhost:3000';
-    const uploadUrlPrefix =
-      this.config.get<string>('UPLOAD_URL_PREFIX') ?? '/uploads';
-    const url = `${baseUrl}${uploadUrlPrefix}/images/${file.filename}`;
+    const { url, path } = await this.storage.store('images', file);
     const asset = await this.prisma.mediaAsset.create({
       data: {
         url,
-        path: file.path,
+        path,
         filename: file.originalname,
         mimeType: file.mimetype,
         size: file.size,
@@ -104,21 +98,17 @@ export class MediaService {
 
   async get(id: string) {
     const asset = await this.prisma.mediaAsset.findUnique({ where: { id } });
-    if (!asset) throw new NotFoundException('Media asset not found.');
+    if (!asset) throw new NotFoundException(err('media.notFound'));
     const { path: _path, ...rest } = asset;
     return { ...rest, imageUrl: rest.url, alt: rest.alt ?? '' };
   }
 
   async delete(id: string, audit: AuditLogInput) {
     const asset = await this.prisma.mediaAsset.findUnique({ where: { id } });
-    if (!asset) throw new NotFoundException('Media asset not found.');
+    if (!asset) throw new NotFoundException(err('media.notFound'));
     await this.prisma.mediaAsset.delete({ where: { id } });
     // Best-effort file removal: the record is gone even if the file is not.
-    await unlink(asset.path).catch((error: unknown) =>
-      this.logger.warn(
-        `Could not remove ${asset.path}: ${error instanceof Error ? error.message : String(error)}`,
-      ),
-    );
+    await this.storage.remove(asset.path);
     await this.audit.write({
       ...audit,
       action: 'delete',

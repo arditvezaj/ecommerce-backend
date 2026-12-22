@@ -1,5 +1,6 @@
 import { ConflictException, Injectable } from '@nestjs/common';
 import { collectionResponse, toSkipTake } from '../../common/utils/pagination';
+import { StorageService } from '../../common/storage/storage.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { CatalogService } from '../catalog/catalog.service';
 import { presentPublicReview } from '../common/store-presenters';
@@ -8,12 +9,14 @@ import {
   CreateStoreReviewDto,
   MyReviewsQueryDto,
 } from './dto/store-review.dto';
+import { err } from '../../common/i18n/translate';
 
 @Injectable()
 export class StoreReviewsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly catalog: CatalogService,
+    private readonly storage: StorageService,
   ) {}
 
   async create(
@@ -26,8 +29,7 @@ export class StoreReviewsService {
       where: { customerId: customer.id, productId },
       select: { id: true },
     });
-    if (existing)
-      throw new ConflictException('You have already reviewed this product.');
+    if (existing) throw new ConflictException(err('review.alreadyReviewed'));
 
     // Reviews are moderated in the admin dashboard before they are published.
     const review = await this.prisma.review.create({
@@ -39,6 +41,7 @@ export class StoreReviewsService {
         rating: dto.rating,
         title: dto.title?.trim() || undefined,
         content: dto.comment.trim(),
+        images: this.storage.assertUploaded(dto.images),
         status: 'PENDING',
       },
       include: { product: { select: { name: true } } },

@@ -13,6 +13,7 @@ import { resolveOrderBy } from '../common/utils/sort';
 import { PrismaService } from '../prisma/prisma.service';
 import { generateUniqueCode, normalizeCode } from './code.util';
 import { CreateTaxDto, TaxQueryDto, UpdateTaxDto } from './dto/tax.dto';
+import { err } from '../common/i18n/translate';
 
 const SORT_FIELDS = {
   name: 'name',
@@ -58,7 +59,7 @@ export class TaxesService {
 
   async get(id: string) {
     const tax = await this.prisma.taxRule.findUnique({ where: { id } });
-    if (!tax) throw new NotFoundException('Tax rule not found.');
+    if (!tax) throw new NotFoundException(err('taxRule.notFound'));
     return presentTax(tax);
   }
 
@@ -82,6 +83,7 @@ export class TaxesService {
         rate: dto.rate,
         country: dto.country,
         region: dto.region,
+        taxClass: dto.taxClass?.trim().toLowerCase() || undefined,
         active: dto.active,
       },
     });
@@ -104,6 +106,7 @@ export class TaxesService {
         rate: dto.rate,
         country: dto.country,
         region: dto.region,
+        taxClass: dto.taxClass?.trim().toLowerCase() || undefined,
         active: dto.active,
       },
     });

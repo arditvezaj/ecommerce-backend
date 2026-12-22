@@ -1,0 +1,11 @@
+.git
+.agents
+.env
+.env.*
+!.env.example
+.pnpm-store
+node_modules
+dist
+coverage
+uploads
+backups

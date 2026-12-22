@@ -1,4 +1,4 @@
-import type { StoreLocale } from './locale';
+import type { StoreLocale } from '../../common/i18n/locale';
 
 export interface InvoiceCopy {
   invoice: string;
@@ -212,4 +212,67 @@ const sr: InvoiceCopy = {
   },
 };
 
-export const INVOICE_COPY: Record<StoreLocale, InvoiceCopy> = { en, sq, sr };
+const de: InvoiceCopy = {
+  invoice: 'Rechnung',
+  invoiceNumber: 'Rechnungsnummer',
+  invoiceDate: 'Rechnungsdatum',
+  orderNumber: 'Bestellnummer',
+  orderDate: 'Bestelldatum',
+  taxNumber: 'Steuernr.',
+  billTo: 'Rechnungsempfänger',
+  shipTo: 'Lieferadresse',
+  item: 'Artikel',
+  sku: 'Art.-Nr.',
+  quantity: 'Menge',
+  unitPrice: 'Einzelpreis',
+  lineTotal: 'Betrag',
+  subtotal: 'Zwischensumme',
+  discount: 'Rabatt',
+  discountWithCode: (code) => `Rabatt (${code})`,
+  shipping: 'Versand',
+  free: 'Kostenlos',
+  tax: 'MwSt.',
+  grandTotal: 'Gesamt',
+  paymentMethod: 'Zahlungsart',
+  paymentStatus: 'Zahlungsstatus',
+  shippingMethod: 'Versandart',
+  note: 'Hinweis',
+  page: (current, total) => `Seite ${current} von ${total}`,
+  orderStatus: {
+    PENDING: 'Ausstehend',
+    PROCESSING: 'In Bearbeitung',
+    SHIPPED: 'Versandt',
+    DELIVERED: 'Zugestellt',
+    CANCELLED: 'Storniert',
+    REFUNDED: 'Erstattet',
+  },
+  paymentStatuses: {
+    PENDING: 'Ausstehend',
+    PAID: 'Bezahlt',
+    FAILED: 'Fehlgeschlagen',
+    REFUNDED: 'Erstattet',
+  },
+  cancelledMark: 'STORNIERT',
+  cancelledNotice:
+    'Diese Bestellung wurde storniert. Aus dieser Rechnung ist nichts zu zahlen.',
+  refundedMark: 'ERSTATTET',
+  refundedNotice: 'Der Betrag dieser Bestellung wurde vollständig erstattet.',
+  email: {
+    subject: (n) => `Wir haben Ihre Bestellung ${n} erhalten`,
+    greeting: (name) => `Hallo ${name},`,
+    intro: (n) =>
+      `Vielen Dank für Ihre Bestellung! Wir haben die Bestellung ${n} erhalten.`,
+    attachment: 'Ihre Rechnung ist dieser E-Mail als PDF beigefügt.',
+    summary: 'Bestellübersicht',
+    contact: (email) =>
+      `Fragen zu Ihrer Bestellung? Schreiben Sie uns an ${email}.`,
+    signOff: (store) => `${store}`,
+  },
+};
+
+export const INVOICE_COPY: Record<StoreLocale, InvoiceCopy> = {
+  en,
+  sq,
+  sr,
+  de,
+};

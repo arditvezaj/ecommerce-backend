@@ -1,4 +1,14 @@
-import { IsIn, IsOptional, IsString, MaxLength } from 'class-validator';
+import {
+  IsIn,
+  IsInt,
+  IsOptional,
+  IsString,
+  Max,
+  MaxLength,
+  Min,
+  MinLength,
+  NotEquals,
+} from 'class-validator';
 import { Alias } from '../../common/decorators/alias.decorator';
 import { PaginationQueryDto } from '../../common/dto/pagination-query.dto';
 
@@ -28,6 +38,20 @@ export class UpdateCustomerDto {
   @IsString()
   @MaxLength(50)
   phone?: string;
+}
+
+export class AdjustPointsDto {
+  /** Positive adds, negative takes away. */
+  @IsInt()
+  @NotEquals(0)
+  @Min(-1_000_000)
+  @Max(1_000_000)
+  points!: number;
+
+  @IsString()
+  @MinLength(1)
+  @MaxLength(200)
+  note!: string;
 }
 
 export class UpdateCustomerStatusDto {

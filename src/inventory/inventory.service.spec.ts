@@ -4,7 +4,7 @@ import { InventoryService } from './inventory.service';
 
 const worker = {
   id: 'user-1',
-  email: 'worker@example.test',
+  email: 'worker@ag-market.com',
   roleId: 'role-1',
   roleName: 'Worker',
   permissions: {},
@@ -70,7 +70,7 @@ describe('InventoryService', () => {
       },
       stockMovement: { create: jest.fn().mockResolvedValue(movement) },
       productVariant: { count: jest.fn().mockResolvedValue(0) },
-      product: { update: jest.fn() },
+      product: { update: jest.fn(), updateMany: jest.fn() },
     };
     const service = new InventoryService(
       { $transaction: jest.fn((callback: any) => callback(tx)) } as any,

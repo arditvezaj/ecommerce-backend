@@ -1,0 +1,74 @@
+# Production: docker compose -f docker-compose.prod.yml --env-file .env.production up -d --build
+# Put a TLS reverse proxy in front of the API and set TRUST_PROXY=1.
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-ag_market}
+      POSTGRES_USER: ${POSTGRES_USER:-ag_market}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+    # Not published: only the other containers reach it.
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--save", "", "--maxmemory", "128mb", "--maxmemory-policy", "volatile-lru"]
+
+  migrate:
+    build: .
+    command: sh -c "node node_modules/prisma/build/index.js migrate deploy && node dist/scripts/bootstrap.js"
+    env_file: .env.production
+    environment: &api-env
+      NODE_ENV: production
+      DATABASE_URL: postgresql://${POSTGRES_USER:-ag_market}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-ag_market}?schema=public
+      REDIS_URL: redis://redis:6379
+      PORT: 4000
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  api:
+    build: .
+    restart: unless-stopped
+    env_file: .env.production
+    environment: *api-env
+    ports:
+      - "127.0.0.1:4000:4000"
+    volumes:
+      - uploads:/app/uploads
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_started
+
+  # A compressed dump every night, kept BACKUP_KEEP_DAYS days in ./backups.
+  # Copy that folder to another machine: a backup on the same disk is lost with it.
+  backup:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      PGHOST: postgres
+      PGDATABASE: ${POSTGRES_DB:-ag_market}
+      PGUSER: ${POSTGRES_USER:-ag_market}
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      BACKUP_KEEP_DAYS: ${BACKUP_KEEP_DAYS:-14}
+    volumes:
+      - ./backups:/backups
+      - ./scripts/backup-db.sh:/backup-db.sh:ro
+    command: sh -c "while true; do sh /backup-db.sh; sleep 86400; done"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+volumes:
+  postgres-data:
+  uploads:

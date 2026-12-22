@@ -9,6 +9,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { presentShipping } from '../shipping-methods/shipping-methods.service';
 import { presentTax } from '../taxes/taxes.service';
 import { UpdateSettingsDto } from './dto/settings.dto';
+import { err } from '../common/i18n/translate';
 
 type SettingsRow = Prisma.AppSettingsGetPayload<{
   include: { defaultWarehouse: true };
@@ -105,9 +106,7 @@ export class SettingsService {
         where: { id: dto.defaultWarehouseId },
       });
       if (!warehouse)
-        throw new BadRequestException(
-          'defaultWarehouseId must reference an existing warehouse.',
-        );
+        throw new BadRequestException(err('settings.invalidWarehouse'));
     }
 
     const data = {
@@ -125,6 +124,14 @@ export class SettingsService {
         dto.defaultWarehouseId === '' ? null : dto.defaultWarehouseId,
       orderApprovalThreshold: dto.orderApprovalThreshold,
       lowStockDigestEnabled: dto.lowStockDigestEnabled,
+      taxMode: dto.taxMode,
+      returnWindowDays: dto.returnWindowDays,
+      abandonedCartEnabled: dto.abandonedCartEnabled,
+      abandonedCartHours: dto.abandonedCartHours,
+      loyaltyEnabled: dto.loyaltyEnabled,
+      loyaltyPointsPerUnit: dto.loyaltyPointsPerUnit,
+      loyaltyPointValue: dto.loyaltyPointValue,
+      referralPoints: dto.referralPoints,
       metadata: dto.metadata as Prisma.InputJsonValue | undefined,
     };
 
@@ -154,6 +161,7 @@ export class SettingsService {
       defaultCurrency: settings.currency,
       defaultWarehouseId: settings.defaultWarehouseId ?? '',
       orderApprovalThreshold: toNumber(settings.orderApprovalThreshold),
+      loyaltyPointValue: toNumber(settings.loyaltyPointValue),
     };
   }
 }

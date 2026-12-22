@@ -21,7 +21,7 @@ export class CatalogController {
     return this.catalog.config();
   }
 
-  /** Banner copy is localized by `?lang=sq|sr|en`, else by Accept-Language; English is the fallback. */
+  /** Banner copy is localized by `?lang=sq|en|de|sr`, else by Accept-Language; English is the fallback. */
   @Get('promotions')
   @ApiQuery({ name: 'lang', required: false, example: 'sq' })
   promotions(
@@ -49,6 +49,30 @@ export class CatalogController {
   @Get('brands/:idOrSlug')
   brand(@Param('idOrSlug') idOrSlug: string) {
     return this.catalog.brand(idOrSlug);
+  }
+
+  /** `{ products, categories, brands }` while typing; at least 2 letters. */
+  @Get('search/suggestions')
+  @ApiQuery({ name: 'q', required: true })
+  suggestions(@Query('q') q?: string) {
+    return this.catalog.suggestions(typeof q === 'string' ? q : '');
+  }
+
+  /** `{ sizes, colors, minPrice, maxPrice }` for the filter screen. */
+  @Get('filters')
+  @ApiQuery({ name: 'categoryId', required: false })
+  @ApiQuery({ name: 'categorySlug', required: false })
+  filters(
+    @Query('categoryId', new ParseUUIDPipe({ optional: true }))
+    categoryId?: string,
+    @Query('categorySlug') categorySlug?: string,
+  ) {
+    return this.catalog.filters({ categoryId, categorySlug });
+  }
+
+  @Get('products/:id/bought-together')
+  boughtTogether(@Param('id', ParseUUIDPipe) id: string) {
+    return this.catalog.boughtTogether(id);
   }
 
   @Get('products')

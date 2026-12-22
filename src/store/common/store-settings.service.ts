@@ -11,7 +11,7 @@ export class StoreSettingsService {
   }
 
   async currency() {
-    return (await this.settings())?.currency ?? 'USD';
+    return (await this.settings())?.currency ?? 'EUR';
   }
 
   /** Average rating and approved review count per product, in one query. */

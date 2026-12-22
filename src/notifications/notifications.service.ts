@@ -16,6 +16,8 @@ import {
   NotificationQueryDto,
   UpdateNotificationDto,
 } from './dto/notification.dto';
+import { localizeNotification } from '../common/i18n/notifications';
+import { err } from '../common/i18n/translate';
 
 const SORT_FIELDS = {
   title: 'title',
@@ -219,7 +221,8 @@ export class NotificationsService {
     const notification = await this.prisma.notification.findFirst({
       where: { id, ...ADMIN_SCOPE },
     });
-    if (!notification) throw new NotFoundException('Notification not found.');
+    if (!notification)
+      throw new NotFoundException(err('notification.notFound'));
     return notification;
   }
 
@@ -240,9 +243,12 @@ export class NotificationsService {
   private data(
     dto: UpdateNotificationDto,
   ): Prisma.NotificationUncheckedUpdateInput {
+    // Text typed by staff replaces a system message, and is shown exactly as typed.
+    const rewritten = dto.title !== undefined || dto.body !== undefined;
     return {
       title: dto.title,
       body: dto.body,
+      ...(rewritten ? { messageKey: null, messageParams: Prisma.DbNull } : {}),
       module: dto.module,
       targetId: dto.targetId,
       userId: dto.userId,
@@ -269,11 +275,15 @@ export class NotificationsService {
     };
   }
 
+  /** System notifications come out in the reader's language (Accept-Language). */
   present(notification: Notification) {
+    const { messageKey, messageParams, ...row } = notification;
+    const text = localizeNotification({ ...row, messageKey, messageParams });
     return {
-      ...notification,
+      ...row,
+      ...text,
       status: String(notification.status).toLowerCase(),
-      message: notification.body,
+      message: text.body,
       read: notification.status === 'READ',
       module: notification.module ?? 'dashboard',
     };

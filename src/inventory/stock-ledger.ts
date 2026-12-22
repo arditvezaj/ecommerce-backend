@@ -1,5 +1,6 @@
 import { BadRequestException } from '@nestjs/common';
 import type { Prisma, StockMovementType } from '@prisma/client';
+import { err } from '../common/i18n/translate';
 
 export interface StockDeltaInput {
   productId: string;
@@ -10,13 +11,15 @@ export interface StockDeltaInput {
   reason?: string;
   note?: string;
   actorId?: string | null;
+  /** Defaults to the store's default warehouse. */
+  warehouseId?: string;
   /** Reject the change if it would take product/variant stock below zero. */
   preventNegative?: boolean;
 }
 
 /**
  * Applies an incremental stock change inside a transaction: updates the
- * variant and product stock counters, the default-warehouse inventory item
+ * variant and product stock counters, the warehouse's inventory item
  * and records a stock movement. Used by storefront checkout (sale) and by
  * order cancellation/refund (return), so both paths keep the ledger in step.
  */
@@ -26,9 +29,14 @@ export async function applyStockDelta(
 ) {
   const product = await tx.product.findUnique({
     where: { id: input.productId },
-    select: { id: true, name: true, trackInventory: true },
+    select: {
+      id: true,
+      name: true,
+      trackInventory: true,
+      availability: true,
+    },
   });
-  if (!product) throw new BadRequestException('Product no longer exists.');
+  if (!product) throw new BadRequestException(err('product.gone'));
   if (!product.trackInventory) return null;
 
   const variantId = input.variantId ?? null;
@@ -38,7 +46,7 @@ export async function applyStockDelta(
       select: { productId: true },
     });
     if (!variant || variant.productId !== product.id) {
-      throw new BadRequestException('Variant does not belong to product.');
+      throw new BadRequestException(err('product.variantMismatch'));
     }
     // Conditional update keeps concurrent checkouts from overselling.
     const updated = await tx.productVariant.updateMany({
@@ -51,7 +59,9 @@ export async function applyStockDelta(
       data: { stock: { increment: input.delta } },
     });
     if (updated.count === 0) {
-      throw new BadRequestException(`Insufficient stock for ${product.name}.`);
+      throw new BadRequestException(
+        err('inventory.insufficientStock', { name: product.name }),
+      );
     }
   }
 
@@ -65,18 +75,24 @@ export async function applyStockDelta(
     data: { stock: { increment: input.delta } },
   });
   if (updatedProduct.count === 0) {
-    throw new BadRequestException(`Insufficient stock for ${product.name}.`);
+    throw new BadRequestException(
+      err('inventory.insufficientStock', { name: product.name }),
+    );
   }
   const { stock: nextStock } = await tx.product.findUniqueOrThrow({
     where: { id: product.id },
     select: { stock: true },
   });
-  await tx.product.update({
-    where: { id: product.id },
-    data: { availability: nextStock <= 0 ? 'OUT_OF_STOCK' : 'AVAILABLE' },
-  });
+  // UNAVAILABLE is set by an admin; a stock change must not undo it.
+  if (product.availability !== 'UNAVAILABLE') {
+    await tx.product.update({
+      where: { id: product.id },
+      data: { availability: nextStock <= 0 ? 'OUT_OF_STOCK' : 'AVAILABLE' },
+    });
+  }
 
-  const warehouseId = await resolveDefaultWarehouseId(tx);
+  const warehouseId =
+    input.warehouseId ?? (await resolveDefaultWarehouseId(tx));
   if (!warehouseId) return null;
 
   const existing = await tx.inventoryItem.findFirst({

@@ -18,13 +18,13 @@ services:
   api:
     image: node:22-alpine
     working_dir: /app
-    command: sh -c "corepack enable && pnpm install && pnpm prisma migrate deploy && pnpm prisma db seed && pnpm start:prod"
+    command: sh -c "corepack enable && pnpm install && pnpm build && pnpm prisma migrate deploy && pnpm prisma db seed && pnpm start:prod"
     env_file:
       - .env
     environment:
       DATABASE_URL: postgresql://ecommerce:ecommerce@postgres:5432/ecommerce_admin?schema=public
     ports:
-      - "3000:3000"
+      - "4000:4000"
     volumes:
       - .:/app
       - api-node-modules:/app/node_modules

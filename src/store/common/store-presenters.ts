@@ -1,4 +1,11 @@
-import { toNullableNumber, toNumber } from '../../common/utils/number';
+import { localized, PRODUCT_TEXT } from '../../common/i18n/localize';
+import {
+  roundMoney,
+  toNullableNumber,
+  toNumber,
+} from '../../common/utils/number';
+import { paidOffline } from '../../orders/order-cancellation';
+import { canPayOnline } from '../../payments/order-payments.service';
 import { presentInvoiceRef } from '../invoices/invoice-ref';
 
 export interface RatingSummary {
@@ -10,7 +17,9 @@ const EMPTY_RATING: RatingSummary = { average: 0, count: 0 };
 
 /** Shared Prisma include for presenting store products. */
 export const STORE_PRODUCT_INCLUDE = {
-  category: { select: { id: true, name: true, slug: true } },
+  category: {
+    select: { id: true, name: true, slug: true, translations: true },
+  },
   brand: { select: { id: true, name: true, slug: true } },
   images: { orderBy: { position: 'asc' as const } },
   variants: { orderBy: { createdAt: 'asc' as const } },
@@ -33,15 +42,29 @@ const optionString = (options: unknown, key: string) => {
   return typeof value === 'string' ? value : undefined;
 };
 
+/** A category as embedded in products: localized, without the raw translations. */
+export const presentCategoryRef = (
+  category:
+    | { id: string; name: string; slug: string; translations?: unknown }
+    | null
+    | undefined,
+) => {
+  if (!category) return null;
+  const { id, name, slug } = localized(category, ['name']);
+  return { id, name, slug };
+};
+
 export function presentStoreProduct(
-  product: any,
+  row: any,
   rating: RatingSummary = EMPTY_RATING,
-  currency = 'USD',
+  currency = 'EUR',
 ) {
+  const product = localized(row, PRODUCT_TEXT);
   const price = effectivePrice(product);
   const basePrice = toNumber(product.basePrice);
   const discountPrice = toNullableNumber(product.discountPrice);
   const tracks = product.trackInventory !== false;
+  const sellable = product.availability !== 'UNAVAILABLE';
   const images = (product.images ?? []).map((image: any) => ({
     id: image.id,
     url: image.url,
@@ -74,12 +97,12 @@ export function presentStoreProduct(
           ? toNumber(variant.price)
           : price,
       stockQuantity: variant.stock,
-      inStock: !tracks || variant.stock > 0,
+      inStock: sellable && (!tracks || variant.stock > 0),
     })),
-    category: product.category ?? null,
+    category: presentCategoryRef(product.category),
     brand: product.brand ?? null,
     stockQuantity: product.stock,
-    inStock: !tracks || product.stock > 0,
+    inStock: sellable && (!tracks || product.stock > 0),
     featured: Boolean(product.featured),
     rating,
     seoTitle: product.seoTitle ?? '',
@@ -94,13 +117,29 @@ const TIMELINE_LABELS: Record<string, string> = {
   DELIVERED: 'Delivered',
   CANCELLED: 'Cancelled',
   REFUNDED: 'Refunded',
+  PAID: 'Payment received',
+  PAYMENT_FAILED: 'Payment failed',
+  PARTIALLY_REFUNDED: 'Partly refunded',
+  PARTIALLY_SHIPPED: 'Partly shipped',
+  SHIPMENT_FAILED: 'Delivery failed',
+  APPROVED: 'Approved',
+  EDITED: 'Order changed',
+  RETURN_REQUESTED: 'Return requested',
+  RETURN_APPROVED: 'Return approved',
+  RETURN_REJECTED: 'Return declined',
+  RETURN_RECEIVED: 'Return received',
+  RETURN_REFUNDED: 'Return refunded',
+  RETURN_CANCELLED: 'Return cancelled',
 };
 
 export const canCustomerCancel = (order: {
   status: string;
   paymentStatus: string;
+  paymentProvider?: string | null;
+  grandTotal?: unknown;
+  giftCardTotal?: unknown;
 }) =>
-  order.status === 'PENDING' ||
+  (order.status === 'PENDING' && !paidOffline(order)) ||
   (order.status === 'PROCESSING' && order.paymentStatus !== 'PAID');
 
 /** Prisma include used for orders shown to customers. */
@@ -116,6 +155,15 @@ export const STORE_ORDER_INCLUDE = {
   },
   timeline: { orderBy: { createdAt: 'asc' as const } },
   invoice: { select: { number: true, issuedAt: true } },
+  giftCard: { select: { last4: true } },
+  shipments: {
+    orderBy: { shippedAt: 'asc' as const },
+    include: { items: { select: { orderItemId: true, quantity: true } } },
+  },
+  refunds: {
+    where: { status: 'SUCCEEDED' as const },
+    orderBy: { createdAt: 'asc' as const },
+  },
 };
 
 export interface MethodNames {
@@ -137,6 +185,13 @@ export function presentStoreOrder(order: any, methods?: MethodNames) {
     status: String(order.status).toLowerCase(),
     paymentStatus: String(order.paymentStatus).toLowerCase(),
     fulfillmentStatus: String(order.fulfillmentStatus).toLowerCase(),
+    /** "stripe" when paid online in the app, null for offline methods. */
+    paymentProvider: order.paymentProvider ?? null,
+    /** Show "Pay now": POST /store/orders/:id/payment returns Payment Sheet params. */
+    canPay: canPayOnline(order),
+    /** Unpaid online orders are cancelled automatically after this time. */
+    paymentDueAt: canPayOnline(order) ? (order.paymentDueAt ?? null) : null,
+    paidAt: order.paidAt ?? null,
     items: (order.items ?? []).map((item: any) => ({
       id: item.id,
       productId: item.productId,
@@ -162,13 +217,45 @@ export function presentStoreOrder(order: any, methods?: MethodNames) {
     customerNote: order.customerNote ?? null,
     shippingMethod: method(order.shippingMethodId, methods?.shipping),
     paymentMethod: method(order.paymentMethodId, methods?.payment),
-    timeline: (order.timeline ?? []).map((event: any) => ({
-      id: event.id,
-      status: String(event.status).toLowerCase(),
-      label: TIMELINE_LABELS[event.status] ?? String(event.status),
-      description: event.note ?? '',
-      happenedAt: event.createdAt,
+    deliveredAt: order.deliveredAt ?? null,
+    /** Paid by gift card; `amountDue` is the rest. */
+    giftCardTotal: toNumber(order.giftCardTotal),
+    giftCardLast4: order.giftCard?.last4 ?? null,
+    amountDue: roundMoney(
+      toNumber(order.grandTotal) - toNumber(order.giftCardTotal),
+    ),
+    loyaltyPointsUsed: order.loyaltyPointsUsed ?? 0,
+    loyaltyDiscount: toNumber(order.loyaltyDiscount),
+    refundedTotal: toNumber(order.refundedTotal),
+    refunds: (order.refunds ?? []).map((refund: any) => ({
+      id: refund.id,
+      amount: toNumber(refund.amount),
+      giftCardAmount: toNumber(refund.giftCardAmount),
+      creditNoteNumber: refund.creditNoteNumber,
+      completedAt: refund.completedAt,
     })),
+    shipments: (order.shipments ?? []).map((shipment: any) => ({
+      id: shipment.id,
+      carrier: shipment.carrier,
+      trackingNumber: shipment.trackingNumber,
+      trackingUrl: shipment.trackingUrl,
+      status: String(shipment.status).toLowerCase(),
+      shippedAt: shipment.shippedAt,
+      deliveredAt: shipment.deliveredAt,
+      items: shipment.items ?? [],
+    })),
+    /** GET /store/orders/:id/returns/eligibility says what can go back. */
+    canRequestReturn: order.status === 'DELIVERED',
+    timeline: (order.timeline ?? [])
+      // Disputes are between the store and the bank.
+      .filter((event: any) => event.status !== 'DISPUTE')
+      .map((event: any) => ({
+        id: event.id,
+        status: String(event.status).toLowerCase(),
+        label: TIMELINE_LABELS[event.status] ?? String(event.status),
+        description: event.note ?? '',
+        happenedAt: event.createdAt,
+      })),
     canCancel: canCustomerCancel(order),
     invoice: presentInvoiceRef(order.id, order.invoice),
     createdAt: order.createdAt,
@@ -184,6 +271,13 @@ export function presentCustomer(customer: any) {
     phone: customer.phone ?? null,
     avatarUrl: customer.avatarUrl ?? null,
     status: String(customer.status).toLowerCase(),
+    emailVerified: Boolean(customer.emailVerifiedAt),
+    /** False for Google/Apple accounts: delete-account then needs a fresh ID token. */
+    hasPassword: Boolean(customer.passwordHash),
+    marketingOptIn: Boolean(customer.marketingOptInAt),
+    loyaltyPoints: customer.loyaltyPoints ?? 0,
+    /** Version of the terms last accepted; ask again when the page has a newer one. */
+    termsVersion: customer.termsVersion ?? null,
     createdAt: customer.createdAt,
   };
 }
@@ -196,6 +290,11 @@ export function presentPublicReview(review: any) {
     rating: review.rating,
     title: review.title ?? null,
     comment: review.content,
+    images: review.images ?? [],
+    /** The store's public answer. */
+    reply: review.reply
+      ? { body: review.reply, repliedAt: review.repliedAt }
+      : null,
     createdAt: review.createdAt,
   };
 }

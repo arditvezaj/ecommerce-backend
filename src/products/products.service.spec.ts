@@ -91,6 +91,55 @@ describe('ProductsService', () => {
     });
   });
 
+  it('updates variants in place by SKU so carts and inventory survive an edit', async () => {
+    const tx = {
+      productVariant: {
+        findMany: jest.fn().mockResolvedValue([
+          { id: 'v-m', sku: 'H-M' },
+          { id: 'v-l', sku: 'H-L' },
+        ]),
+        deleteMany: jest.fn(),
+        update: jest.fn(),
+        create: jest.fn(),
+      },
+      product: {
+        update: jest.fn().mockResolvedValue({ id: 'p1', status: 'ACTIVE' }),
+      },
+    };
+    const prisma = {
+      product: {
+        findUnique: jest
+          .fn()
+          .mockResolvedValue({ id: 'p1', basePrice: 10, trackInventory: true }),
+      },
+      $transaction: jest.fn((callback: any) => callback(tx)),
+    };
+    const svc = new ProductsService(prisma as any, { write: jest.fn() } as any);
+    await svc.update(
+      'p1',
+      {
+        variants: [
+          { name: 'M', sku: ' H-M ', stock: 4 },
+          { name: 'XL', sku: 'H-XL', stock: 1 },
+        ],
+      },
+      {},
+    );
+    expect(tx.productVariant.update).toHaveBeenCalledTimes(1);
+    expect(tx.productVariant.update.mock.calls[0][0]).toMatchObject({
+      where: { id: 'v-m' },
+      data: { stock: 4, price: null },
+    });
+    expect(tx.productVariant.deleteMany).toHaveBeenCalledWith({
+      where: { id: { in: ['v-l'] } },
+    });
+    expect(tx.productVariant.create.mock.calls[0][0].data).toMatchObject({
+      productId: 'p1',
+      sku: 'H-XL',
+    });
+    expect(tx.product.update.mock.calls[0][0].data.stock).toBe(5);
+  });
+
   it('reports affected and skipped ids for bulk deletes', async () => {
     const tx = {
       orderItem: { updateMany: jest.fn() },

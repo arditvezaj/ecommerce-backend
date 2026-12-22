@@ -1,21 +1,34 @@
 import {
+  BadRequestException,
   Body,
   Controller,
   Delete,
   Get,
+  HttpCode,
   Param,
   Patch,
   Post,
   Query,
   Req,
+  UploadedFile,
   UseGuards,
+  UseInterceptors,
   ParseUUIDPipe,
 } from '@nestjs/common';
-import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
+import { FileInterceptor } from '@nestjs/platform-express';
+import {
+  ApiBearerAuth,
+  ApiBody,
+  ApiConsumes,
+  ApiQuery,
+  ApiTags,
+} from '@nestjs/swagger';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { RequirePermissions } from '../common/decorators/permissions.decorator';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { PermissionsGuard } from '../common/guards/permissions.guard';
+import { err } from '../common/i18n/translate';
+import { auditFrom } from '../common/request-audit';
 import type { AuthenticatedUser, RequestWithContext } from '../common/types';
 import {
   BulkProductIdsDto,
@@ -24,6 +37,7 @@ import {
   ProductQueryDto,
   UpdateProductDto,
 } from './dto/product.dto';
+import { ProductImportService } from './product-import.service';
 import { ProductsService } from './products.service';
 
 @ApiTags('products')
@@ -31,7 +45,10 @@ import { ProductsService } from './products.service';
 @UseGuards(JwtAuthGuard, PermissionsGuard)
 @Controller('products')
 export class ProductsController {
-  constructor(private readonly products: ProductsService) {}
+  constructor(
+    private readonly products: ProductsService,
+    private readonly importer: ProductImportService,
+  ) {}
 
   @Get()
   @RequirePermissions('products', 'view')
@@ -92,6 +109,36 @@ export class ProductsController {
       requestId: req.requestId,
       ip: req.ip,
     });
+  }
+
+  /**
+   * CSV upload (`file`, UTF-8, at most 2 MB): creates or updates by `sku`.
+   * `?dryRun=true` only checks it. `{ created, updated, errors: [{ row, sku, message }] }`
+   */
+  @Post('import')
+  @HttpCode(200)
+  @RequirePermissions('products', 'create')
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 2_097_152 } }))
+  @ApiConsumes('multipart/form-data')
+  @ApiBody({
+    schema: {
+      type: 'object',
+      properties: { file: { type: 'string', format: 'binary' } },
+      required: ['file'],
+    },
+  })
+  @ApiQuery({ name: 'dryRun', required: false, type: Boolean })
+  import(
+    @Req() req: RequestWithContext,
+    @UploadedFile() file?: Express.Multer.File,
+    @Query('dryRun') dryRun?: string,
+  ) {
+    if (!file) throw new BadRequestException(err('import.invalidFile'));
+    return this.importer.run(
+      file.buffer.toString('utf8'),
+      dryRun === 'true',
+      auditFrom(req),
+    );
   }
 
   @Post('bulk-delete')

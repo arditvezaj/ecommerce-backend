@@ -35,6 +35,9 @@ export const MANAGER_PERMISSIONS: PermissionMap = {
   roles: { view: true },
   permissions: { view: true },
   settings: { view: true, update: true },
+  reports: { view: true, export: true },
+  support: { view: true, create: true, update: true },
+  content: { view: true, create: true, update: true },
 };
 
 export const WORKER_PERMISSIONS: PermissionMap = {
@@ -46,15 +49,23 @@ export const WORKER_PERMISSIONS: PermissionMap = {
   profile: { view: true, update: true },
   reviews: { view: true, approve: true },
   notifications: { view: true, update: true },
+  support: { view: true, update: true },
 };
 
-export const CUSTOMER_USER_PERMISSIONS: PermissionMap = {
+/**
+ * Read-only staff: can look up orders, products and stock (staff app) but
+ * change nothing. Grant extra actions via per-user overrides.
+ */
+export const INTERN_PERMISSIONS: PermissionMap = {
+  orders: { view: true },
+  products: { view: true },
+  inventory: { view: true },
   profile: { view: true, update: true },
   notifications: { view: true, update: true },
 };
 
 export const ROLE_PERMISSION_MATRIX: Record<string, PermissionMap> = {
-  User: CUSTOMER_USER_PERMISSIONS,
+  Intern: INTERN_PERMISSIONS,
   Worker: WORKER_PERMISSIONS,
   Manager: MANAGER_PERMISSIONS,
   Administrator: ADMIN_PERMISSIONS,

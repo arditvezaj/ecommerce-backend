@@ -3,6 +3,8 @@ import { Prisma } from '@prisma/client';
 import { collectionResponse, toSkipTake } from '../../common/utils/pagination';
 import { PrismaService } from '../../prisma/prisma.service';
 import { StoreNotificationQueryDto } from './dto/store-notification.dto';
+import { localizeNotification } from '../../common/i18n/notifications';
+import { err } from '../../common/i18n/translate';
 
 @Injectable()
 export class StoreNotificationsService {
@@ -50,7 +52,7 @@ export class StoreNotificationsService {
         : { status: 'UNREAD', readAt: null },
     });
     if (result.count === 0)
-      throw new NotFoundException('Notification not found.');
+      throw new NotFoundException(err('notification.notFound'));
     return this.present(
       await this.prisma.notification.findUniqueOrThrow({ where: { id } }),
     );
@@ -69,16 +71,18 @@ export class StoreNotificationsService {
       where: { id, customerId },
     });
     if (result.count === 0)
-      throw new NotFoundException('Notification not found.');
+      throw new NotFoundException(err('notification.notFound'));
     return { success: true };
   }
 
+  /** System notifications come out in the app's language (Accept-Language). */
   private present(notification: any) {
+    const { title, body } = localizeNotification(notification);
     return {
       id: notification.id,
-      title: notification.title,
-      message: notification.body,
-      body: notification.body,
+      title,
+      message: body,
+      body,
       module: notification.module ?? null,
       targetId: notification.targetId ?? null,
       read: notification.status === 'READ',

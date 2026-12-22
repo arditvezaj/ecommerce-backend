@@ -16,7 +16,6 @@ import {
 import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiBearerAuth, ApiBody, ApiConsumes, ApiTags } from '@nestjs/swagger';
 import { diskStorage } from 'multer';
-import { extname } from 'path';
 import { mkdirSync } from 'fs';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { RequirePermissions } from '../common/decorators/permissions.decorator';
@@ -25,14 +24,15 @@ import { PermissionsGuard } from '../common/guards/permissions.guard';
 import type { AuthenticatedUser, RequestWithContext } from '../common/types';
 import { MediaQueryDto, UploadImageDto } from './dto/media.dto';
 import { MediaService } from './media.service';
+import { err } from '../common/i18n/translate';
 
-const ALLOWED_IMAGE_TYPES = new Set([
-  'image/jpeg',
-  'image/png',
-  'image/webp',
-  'image/gif',
-  'image/avif',
-]);
+const IMAGE_EXTENSIONS: Record<string, string> = {
+  'image/jpeg': '.jpg',
+  'image/png': '.png',
+  'image/webp': '.webp',
+  'image/gif': '.gif',
+  'image/avif': '.avif',
+};
 
 const storage = diskStorage({
   destination: (_req, _file, cb) => {
@@ -42,10 +42,9 @@ const storage = diskStorage({
     cb(null, directory);
   },
   filename: (_req, file, cb) => {
-    const extension = extname(file.originalname)
-      .toLowerCase()
-      .replace(/[^.a-z0-9]/g, '');
-    const safeName = `${Date.now()}-${Math.round(Math.random() * 1e9)}${extension}`;
+    // From the validated MIME type, never the client name: a file called
+    // "x.html" would otherwise be served as a web page from our origin.
+    const safeName = `${Date.now()}-${Math.round(Math.random() * 1e9)}${IMAGE_EXTENSIONS[file.mimetype]}`;
     cb(null, safeName);
   },
 });
@@ -70,15 +69,10 @@ export class MediaController {
       storage,
       limits: { fileSize: Number(process.env.UPLOAD_MAX_BYTES ?? 5_242_880) },
       fileFilter: (_req, file, cb) => {
-        if (ALLOWED_IMAGE_TYPES.has(file.mimetype)) {
+        if (IMAGE_EXTENSIONS[file.mimetype]) {
           cb(null, true);
         } else {
-          cb(
-            new BadRequestException(
-              'Only JPEG, PNG, WebP, GIF or AVIF images can be uploaded.',
-            ),
-            false,
-          );
+          cb(new BadRequestException(err('media.invalidType')), false);
         }
       },
     }),
@@ -101,9 +95,7 @@ export class MediaController {
     @Req() req: RequestWithContext,
   ) {
     if (!file) {
-      throw new BadRequestException(
-        'An image file is required (field "file").',
-      );
+      throw new BadRequestException(err('media.fileRequired'));
     }
     return this.media.createImage(file, dto.alt, user.id, {
       actorId: user.id,

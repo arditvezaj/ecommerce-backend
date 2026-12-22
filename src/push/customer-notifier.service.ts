@@ -1,11 +1,15 @@
 import { Injectable } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
+import {
+  notificationColumns,
+  type NotificationText,
+} from '../common/i18n/notifications';
 import { PrismaService } from '../prisma/prisma.service';
 import { PushService } from './push.service';
 
 export interface CustomerNotice {
-  title: string;
-  body: string;
+  /** What it says; stored as a key so each reader and device sees their own language. */
+  text: NotificationText;
   module?: string;
   targetId?: string;
   data?: Record<string, unknown>;
@@ -13,7 +17,8 @@ export interface CustomerNotice {
 
 /**
  * Stores an in-app notification for a customer (shown in the mobile app's
- * inbox) and sends a matching push notification.
+ * inbox) and sends a matching push notification, each in the language of
+ * whoever reads it: the app's language for the inbox, the device's for pushes.
  *
  * Call `notify` after the surrounding transaction has committed; pass a
  * transaction client to `record` when the row must be written atomically,
@@ -34,8 +39,7 @@ export class CustomerNotifierService {
     return client.notification.create({
       data: {
         customerId,
-        title: notice.title,
-        body: notice.body,
+        ...notificationColumns(notice.text),
         module: notice.module,
         targetId: notice.targetId,
       },
@@ -44,8 +48,7 @@ export class CustomerNotifierService {
 
   pushOnly(customerId: string, notice: CustomerNotice) {
     void this.push.sendToCustomer(customerId, {
-      title: notice.title,
-      body: notice.body,
+      text: notice.text,
       data: {
         ...notice.data,
         module: notice.module,

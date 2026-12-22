@@ -8,10 +8,10 @@ const OWNER = '22222222-2222-4222-8222-222222222222';
 const OTHER = '33333333-3333-4333-8333-333333333333';
 
 const settings = {
-  storeName: 'Northwind',
+  storeName: 'AG Market',
   storeAddress: 'Main 1\nPrishtinë',
   taxNumber: '811234567',
-  supportEmail: 'help@shop.test',
+  supportEmail: 'help@ag-market.com',
   storeLogoUrl: null,
   timezone: 'Europe/Belgrade',
   currency: 'EUR',
@@ -44,7 +44,7 @@ const setup = () => {
       (key: string) =>
         ({
           JWT_CUSTOMER_ACCESS_SECRET: 'test-secret',
-          PUBLIC_BASE_URL: 'https://api.shop.test/',
+          PUBLIC_BASE_URL: 'https://api.ag-market.com/',
         })[key],
     ),
   };
@@ -81,10 +81,10 @@ describe('InvoicesService', () => {
         locale: 'sr',
         currency: 'EUR',
         seller: {
-          name: 'Northwind',
+          name: 'AG Market',
           address: 'Main 1\nPrishtinë',
           taxNumber: '811234567',
-          email: 'help@shop.test',
+          email: 'help@ag-market.com',
           timezone: 'Europe/Belgrade',
         },
         buyer: { name: 'Đorđe Petrović', email: 'dj@x.test' },
@@ -152,7 +152,7 @@ describe('InvoicesService', () => {
       prisma.order.findFirst.mockResolvedValue({ id: ORDER_ID });
       const link = await service.signedLink(OWNER, ORDER_ID);
       expect(link.url).toMatch(
-        /^https:\/\/api\.shop\.test\/store\/invoices\/download\?token=/,
+        /^https:\/\/api\.ag-market\.com\/store\/invoices\/download\?token=/,
       );
       const ttl = new Date(link.expiresAt).getTime() - Date.now();
       expect(ttl).toBeGreaterThan(290_000);
@@ -185,6 +185,49 @@ describe('InvoicesService', () => {
           NotFoundException,
         );
       }
+    });
+  });
+
+  describe('renderIssued (staff download)', () => {
+    const withOrderLookup = (
+      prisma: ReturnType<typeof setup>['prisma'],
+      order: { id: string } | null,
+    ) => {
+      const findUnique = jest.fn().mockResolvedValue(order);
+      (prisma.order as Record<string, jest.Mock>).findUnique = findUnique;
+      return findUnique;
+    };
+
+    it('renders the invoice the order already has', async () => {
+      const { service, prisma } = setup();
+      prisma.invoice.findUnique.mockResolvedValue({ id: 'inv-1' });
+      const rendered = { filename: 'invoice-INV-000003.pdf' } as any;
+      const render = jest.spyOn(service, 'render').mockResolvedValue(rendered);
+      await expect(service.renderIssued(ORDER_ID)).resolves.toBe(rendered);
+      expect(render).toHaveBeenCalledWith(ORDER_ID);
+    });
+
+    it('never issues a new invoice: an order without one is a 404', async () => {
+      const { service, prisma, tx } = setup();
+      withOrderLookup(prisma, { id: ORDER_ID });
+      const render = jest.spyOn(service, 'render');
+      await expect(service.renderIssued(ORDER_ID)).rejects.toThrow(
+        'No invoice was issued for this order.',
+      );
+      expect(render).not.toHaveBeenCalled();
+      expect(prisma.$transaction).not.toHaveBeenCalled();
+      expect(tx.$queryRaw).not.toHaveBeenCalled();
+    });
+
+    it('reports a missing order as order-not-found', async () => {
+      const { service, prisma } = setup();
+      withOrderLookup(prisma, null);
+      await expect(service.renderIssued(ORDER_ID)).rejects.toBeInstanceOf(
+        NotFoundException,
+      );
+      await expect(service.renderIssued(ORDER_ID)).rejects.not.toThrow(
+        'No invoice was issued for this order.',
+      );
     });
   });
 });

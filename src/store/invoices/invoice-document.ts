@@ -1,6 +1,10 @@
 import { toNumber } from '../../common/utils/number';
 import { INVOICE_COPY, type InvoiceCopy } from './invoice-i18n';
-import { INTL_LOCALE, resolveLocale, type StoreLocale } from './locale';
+import {
+  INTL_LOCALE,
+  resolveLocale,
+  type StoreLocale,
+} from '../../common/i18n/locale';
 
 /** Seller details frozen on the invoice when it is issued. */
 export interface SellerSnapshot {

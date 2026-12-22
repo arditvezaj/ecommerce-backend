@@ -1,4 +1,9 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { randomUUID } from 'crypto';
+import {
+  BadRequestException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { CustomerStatus, Prisma } from '@prisma/client';
 import { AuditLogsService } from '../audit-logs/audit-logs.service';
 import type { AuditLogInput } from '../audit-logs/audit-log.types';
@@ -10,13 +15,16 @@ import {
   toSkipTake,
 } from '../common/utils/pagination';
 import { resolveOrderBy } from '../common/utils/sort';
+import { addPoints } from '../loyalty/loyalty-ledger';
 import { ORDER_INCLUDE, presentOrder } from '../orders/order.presenter';
 import { PrismaService } from '../prisma/prisma.service';
 import {
+  AdjustPointsDto,
   CustomerQueryDto,
   UpdateCustomerDto,
   UpdateCustomerStatusDto,
 } from './dto/customer.dto';
+import { err } from '../common/i18n/translate';
 
 const SORT_FIELDS = {
   name: 'name',
@@ -38,6 +46,9 @@ const CUSTOMER_SELECT = {
   name: true,
   phone: true,
   avatarUrl: true,
+  loyaltyPoints: true,
+  emailVerifiedAt: true,
+  marketingOptInAt: true,
   status: true,
   lastLoginAt: true,
   passwordHash: true,
@@ -89,7 +100,7 @@ export class CustomersService {
         },
       },
     });
-    if (!customer) throw new NotFoundException('Customer not found.');
+    if (!customer) throw new NotFoundException(err('customer.notFound'));
     const { addresses, orders, ...row } = customer;
     const spent = await this.totalSpent([id]);
     return {
@@ -157,6 +168,53 @@ export class CustomersService {
     return this.present(customer);
   }
 
+  async points(id: string) {
+    const customer = await this.prisma.customer.findUnique({
+      where: { id },
+      select: {
+        loyaltyPoints: true,
+        loyaltyEntries: { orderBy: { createdAt: 'desc' }, take: 100 },
+      },
+    });
+    if (!customer) throw new NotFoundException(err('customer.notFound'));
+    return {
+      points: customer.loyaltyPoints,
+      history: customer.loyaltyEntries,
+    };
+  }
+
+  async adjustPoints(id: string, dto: AdjustPointsDto, audit: AuditLogInput) {
+    await this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT "id" FROM "Customer" WHERE "id" = ${id}::uuid FOR UPDATE`;
+      const customer = await tx.customer.findUnique({ where: { id } });
+      if (!customer) throw new NotFoundException(err('customer.notFound'));
+      if (customer.loyaltyPoints + dto.points < 0) {
+        throw new BadRequestException(
+          err('loyalty.notEnough', { points: customer.loyaltyPoints }),
+        );
+      }
+      await addPoints(tx, {
+        customerId: id,
+        type: 'adjust',
+        points: dto.points,
+        note: dto.note.trim(),
+        key: `adjust:${randomUUID()}`,
+      });
+      await this.audit.write(
+        {
+          ...audit,
+          action: 'update',
+          module: 'customers',
+          targetId: id,
+          targetLabel: customer.email,
+          metadata: { points: dto.points, note: dto.note },
+        },
+        tx,
+      );
+    });
+    return this.points(id);
+  }
+
   async export(query: CustomerQueryDto, audit: AuditLogInput) {
     const rows = await this.prisma.customer.findMany({
       where: this.where(query),
@@ -189,21 +247,26 @@ export class CustomersService {
       where: { id },
       select: { id: true },
     });
-    if (!exists) throw new NotFoundException('Customer not found.');
+    if (!exists) throw new NotFoundException(err('customer.notFound'));
   }
 
-  /** Sum of paid order totals per customer. */
+  /** Sum of paid order totals, less refunds, per customer. */
   private async totalSpent(ids: string[]) {
     if (!ids.length) return new Map<string, number>();
     const rows = await this.prisma.order.groupBy({
       by: ['customerId'],
-      where: { customerId: { in: ids }, paymentStatus: 'PAID' },
-      _sum: { grandTotal: true },
+      where: {
+        customerId: { in: ids },
+        paymentStatus: { in: ['PAID', 'PARTIALLY_REFUNDED'] },
+      },
+      _sum: { grandTotal: true, refundedTotal: true },
     });
     return new Map(
       rows.map((row) => [
         row.customerId as string,
-        roundMoney(toNumber(row._sum.grandTotal)),
+        roundMoney(
+          toNumber(row._sum.grandTotal) - toNumber(row._sum.refundedTotal),
+        ),
       ]),
     );
   }

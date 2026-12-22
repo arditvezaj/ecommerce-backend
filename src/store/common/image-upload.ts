@@ -2,6 +2,7 @@ import { BadRequestException } from '@nestjs/common';
 import { mkdirSync } from 'fs';
 import { diskStorage } from 'multer';
 import { randomBytes } from 'crypto';
+import { err } from '../../common/i18n/translate';
 
 /**
  * Raster image types accepted from mobile uploads. SVG is excluded on
@@ -37,17 +38,6 @@ export const imageUploadOptions = (folder: string) => ({
     cb: (error: Error | null, accept: boolean) => void,
   ) => {
     if (IMAGE_EXTENSIONS[file.mimetype]) cb(null, true);
-    else
-      cb(
-        new BadRequestException(
-          'Only JPEG, PNG, WebP, GIF or HEIC images are allowed.',
-        ),
-        false,
-      );
+    else cb(new BadRequestException(err('upload.invalidImageType')), false);
   },
 });
-
-export const publicUploadUrl = (folder: string, filename: string) =>
-  `${process.env.PUBLIC_BASE_URL ?? 'http://localhost:3000'}${
-    process.env.UPLOAD_URL_PREFIX ?? '/uploads'
-  }/${folder}/${filename}`;

@@ -5,6 +5,8 @@ import {
   IsOptional,
   IsString,
   IsUUID,
+  Max,
+  MaxLength,
   Min,
 } from 'class-validator';
 import { PaginationQueryDto } from '../../../common/dto/pagination-query.dto';
@@ -67,6 +69,25 @@ export class StoreProductQueryDto extends PaginationQueryDto {
   @ToBoolean()
   @IsBoolean()
   inStock?: boolean;
+
+  /** Has an option in this size / color (exact values from GET /store/filters). */
+  @IsOptional()
+  @IsString()
+  @MaxLength(60)
+  size?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(60)
+  color?: string;
+
+  /** Average rating of at least this many stars. */
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber()
+  @Min(1)
+  @Max(5)
+  minRating?: number;
 }
 
 export class StoreReviewQueryDto extends PaginationQueryDto {}

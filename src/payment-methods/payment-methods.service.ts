@@ -16,6 +16,7 @@ import {
   PaymentMethodQueryDto,
   UpdatePaymentMethodDto,
 } from './dto/payment-method.dto';
+import { err } from '../common/i18n/translate';
 
 const SORT_FIELDS = {
   name: 'name',
@@ -65,7 +66,7 @@ export class PaymentMethodsService {
     const method = await this.prisma.paymentMethod.findUnique({
       where: { id },
     });
-    if (!method) throw new NotFoundException('Payment method not found.');
+    if (!method) throw new NotFoundException(err('paymentMethod.notFound'));
     return presentPayment(method, true);
   }
 

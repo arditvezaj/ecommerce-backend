@@ -3,8 +3,10 @@ import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 
 export const createSwaggerDocument = (app: INestApplication) => {
   const swaggerConfig = new DocumentBuilder()
-    .setTitle('Ecommerce Admin API')
-    .setDescription('REST API for the Next.js ecommerce admin dashboard')
+    .setTitle('AG Market API')
+    .setDescription(
+      'REST API for the AG Market admin dashboard and shopping app',
+    )
     .setVersion('1.0.0')
     .addBearerAuth()
     .build();

@@ -2,9 +2,11 @@ import { Injectable, UnauthorizedException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { PassportStrategy } from '@nestjs/passport';
 import { ExtractJwt, Strategy } from 'passport-jwt';
+import { adminAccessSecret } from '../../config/env';
 import { PrismaService } from '../../prisma/prisma.service';
 import { isUuid, type AuthenticatedCustomer } from '../common/store.types';
 import { CUSTOMER_JWT } from './customer-jwt.guard';
+import { err } from '../../common/i18n/translate';
 
 interface CustomerJwtPayload {
   sub: string;
@@ -12,9 +14,7 @@ interface CustomerJwtPayload {
 }
 
 export const customerAccessSecret = (config: ConfigService) =>
-  config.get<string>('JWT_CUSTOMER_ACCESS_SECRET') ??
-  config.get<string>('JWT_ACCESS_SECRET') ??
-  'dev-access-secret';
+  config.get<string>('JWT_CUSTOMER_ACCESS_SECRET') || adminAccessSecret(config);
 
 /**
  * Validates mobile customer access tokens. Only tokens minted for customers
@@ -39,17 +39,26 @@ export class CustomerJwtStrategy extends PassportStrategy(
 
   async validate(payload: CustomerJwtPayload): Promise<AuthenticatedCustomer> {
     if (payload.typ !== 'customer' || !isUuid(payload.sub)) {
-      throw new UnauthorizedException(
-        'A valid customer access token is required.',
-      );
+      throw new UnauthorizedException(err('auth.customerTokenRequired'));
     }
     const customer = await this.prisma.customer.findUnique({
       where: { id: payload.sub },
-      select: { id: true, email: true, name: true, status: true },
+      select: {
+        id: true,
+        email: true,
+        name: true,
+        status: true,
+        emailVerifiedAt: true,
+      },
     });
     if (!customer || customer.status !== 'ACTIVE') {
-      throw new UnauthorizedException('The account is not active.');
+      throw new UnauthorizedException(err('auth.accountInactive'));
     }
-    return { id: customer.id, email: customer.email, name: customer.name };
+    return {
+      id: customer.id,
+      email: customer.email,
+      name: customer.name,
+      emailVerified: Boolean(customer.emailVerifiedAt),
+    };
   }
 }

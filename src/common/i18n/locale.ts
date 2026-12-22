@@ -1,5 +1,5 @@
-/** Languages the store writes invoices and emails in. Serbian is Latin script. */
-export const SUPPORTED_LOCALES = ['sq', 'sr', 'en'] as const;
+/** Languages the store speaks: invoices, emails and API errors. Serbian is Latin script. */
+export const SUPPORTED_LOCALES = ['sq', 'en', 'de', 'sr'] as const;
 export type StoreLocale = (typeof SUPPORTED_LOCALES)[number];
 
 const isSupported = (code: string): code is StoreLocale =>
@@ -32,7 +32,7 @@ export function parseLocale(header?: string | null): StoreLocale | null {
   return null;
 }
 
-/** Order language, else the store default, else English. */
+/** Order language, else the store default, else Albanian. */
 export const resolveLocale = (
   ...candidates: Array<string | null | undefined>
 ): StoreLocale => {
@@ -40,7 +40,7 @@ export const resolveLocale = (
     const code = parseLocale(candidate);
     if (code) return code;
   }
-  return 'en';
+  return 'sq';
 };
 
 /** BCP 47 tag for Intl formatting; Serbian is pinned to Latin script. */
@@ -48,4 +48,5 @@ export const INTL_LOCALE: Record<StoreLocale, string> = {
   sq: 'sq-AL',
   sr: 'sr-Latn-RS',
   en: 'en-US',
+  de: 'de-DE',
 };

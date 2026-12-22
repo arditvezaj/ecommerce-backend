@@ -1,21 +1,32 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { toNumber } from '../../common/utils/number';
+import { cached } from '../../common/cache/redis';
+import { CATEGORY_TEXT, localized } from '../../common/i18n/localize';
+import { requestedLocale } from '../../common/i18n/request-locale';
 import {
   collectionResponse,
   containsInsensitive,
   toSkipTake,
 } from '../../common/utils/pagination';
 import { resolveOrderBy } from '../../common/utils/sort';
+import {
+  isOnlineProvider,
+  OrderPaymentsService,
+} from '../../payments/order-payments.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import {
+  effectivePrice,
+  presentCategoryRef,
   presentPublicReview,
   presentStoreProduct,
   STORE_PRODUCT_INCLUDE,
 } from '../common/store-presenters';
 import { StoreSettingsService } from '../common/store-settings.service';
 import { isUuid } from '../common/store.types';
+import { searchProductIds } from './product-search';
 import { StoreProductQueryDto, StoreReviewQueryDto } from './dto/catalog.dto';
+import { err } from '../../common/i18n/translate';
 
 const PRODUCT_SORTS = {
   createdAt: 'createdAt',
@@ -25,6 +36,9 @@ const PRODUCT_SORTS = {
   name: 'name',
 };
 
+/** With Redis, categories and brands may be this old. */
+const CACHE_SECONDS = 30;
+
 const byIdOrSlug = (value: string) =>
   isUuid(value) ? { id: value } : { slug: value };
 
@@ -33,6 +47,7 @@ export class CatalogService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly store: StoreSettingsService,
+    @Optional() private readonly payments?: OrderPaymentsService,
   ) {}
 
   async config() {
@@ -56,11 +71,25 @@ export class CatalogService {
       }),
     ]);
     return {
-      storeName: settings?.storeName ?? 'Store',
+      storeName: settings?.storeName ?? 'AG Market',
       storeDescription: settings?.storeDescription ?? '',
       storeLogoUrl: settings?.storeLogoUrl ?? null,
-      currency: settings?.currency ?? 'USD',
+      currency: settings?.currency ?? 'EUR',
       supportEmail: settings?.supportEmail ?? null,
+      returnWindowDays: settings?.returnWindowDays ?? 14,
+      /** Points per currency unit spent, and what a point is worth; null when off. */
+      loyalty: settings?.loyaltyEnabled
+        ? {
+            pointsPerUnit: settings.loyaltyPointsPerUnit,
+            pointValue: toNumber(settings.loyaltyPointValue),
+            referralPoints: settings.referralPoints,
+          }
+        : null,
+      /** Which sign-in buttons to show. */
+      socialLogin: {
+        google: Boolean(process.env.GOOGLE_CLIENT_IDS),
+        apple: Boolean(process.env.APPLE_CLIENT_IDS),
+      },
       shippingMethods: shippingMethods.map((method) => ({
         id: method.id,
         name: method.name,
@@ -70,11 +99,23 @@ export class CatalogService {
         description: method.description ?? null,
         freeShippingThreshold: freeShippingThreshold(method.rules),
       })),
-      paymentMethods: paymentMethods.map((method) => ({
-        ...method,
-        provider: method.provider ?? null,
-        description: method.description ?? null,
-      })),
+      // Online (Stripe) methods are offered only while Stripe is configured.
+      paymentMethods: paymentMethods
+        .filter(
+          (method) =>
+            !isOnlineProvider(method.provider) || this.payments?.onlineEnabled,
+        )
+        .map((method) => ({
+          ...method,
+          provider: method.provider ?? null,
+          description: method.description ?? null,
+          /** Paid in the app with the Stripe Payment Sheet right after checkout. */
+          online: isOnlineProvider(method.provider),
+        })),
+      /** Publishable key for initStripe(); null when online payment is off. */
+      stripePublishableKey: this.payments?.onlineEnabled
+        ? this.payments.publishableKey
+        : null,
     };
   }
 
@@ -140,7 +181,15 @@ export class CatalogService {
       });
   }
 
-  async categories() {
+  categories() {
+    return cached(
+      `store:categories:${requestedLocale() ?? 'default'}`,
+      CACHE_SECONDS,
+      () => this.categoryTree(),
+    );
+  }
+
+  private async categoryTree() {
     const rows = await this.activeCategories();
     const nodes = new Map(
       rows.map((row) => [
@@ -162,7 +211,9 @@ export class CatalogService {
     const category = await this.prisma.category.findFirst({
       where: { ...byIdOrSlug(idOrSlug), active: true },
       include: {
-        parent: { select: { id: true, name: true, slug: true } },
+        parent: {
+          select: { id: true, name: true, slug: true, translations: true },
+        },
         children: {
           where: { active: true },
           orderBy: [{ displayOrder: 'asc' }, { name: 'asc' }],
@@ -171,15 +222,19 @@ export class CatalogService {
         ...this.categoryCount,
       },
     });
-    if (!category) throw new NotFoundException('Category not found.');
+    if (!category) throw new NotFoundException(err('category.notFound'));
     return {
       ...this.presentCategory(category),
-      parent: category.parent,
+      parent: presentCategoryRef(category.parent),
       children: category.children.map((child) => this.presentCategory(child)),
     };
   }
 
-  async brands() {
+  brands() {
+    return cached('store:brands', CACHE_SECONDS, () => this.activeBrands());
+  }
+
+  private async activeBrands() {
     const rows = await this.prisma.brand.findMany({
       where: { active: true },
       orderBy: [{ displayOrder: 'asc' }, { name: 'asc' }],
@@ -193,7 +248,7 @@ export class CatalogService {
       where: { ...byIdOrSlug(idOrSlug), active: true },
       include: this.categoryCount,
     });
-    if (!brand) throw new NotFoundException('Brand not found.');
+    if (!brand) throw new NotFoundException(err('brand.notFound'));
     return this.presentBrand(brand);
   }
 
@@ -221,12 +276,125 @@ export class CatalogService {
     );
   }
 
+  /** Names to offer while typing in the search box. */
+  async suggestions(query: string) {
+    const search = containsInsensitive(query);
+    if (!search || query.trim().length < 2)
+      return { products: [], categories: [], brands: [] };
+    const ids = await searchProductIds(this.prisma, query, 6);
+    const [products, categories, brands] = await Promise.all([
+      this.prisma.product.findMany({
+        where: { id: { in: ids } },
+        include: STORE_PRODUCT_INCLUDE,
+      }),
+      this.prisma.category.findMany({
+        where: { active: true, name: search },
+        orderBy: { displayOrder: 'asc' },
+        take: 4,
+      }),
+      this.prisma.brand.findMany({
+        where: { active: true, name: search },
+        orderBy: { displayOrder: 'asc' },
+        take: 4,
+        select: { id: true, name: true, slug: true, logoUrl: true },
+      }),
+    ]);
+    const presented = await this.presentProducts(products);
+    return {
+      products: ids.flatMap((id) => {
+        const product = presented.find((row) => row.id === id);
+        return product
+          ? [
+              {
+                id,
+                name: product.name,
+                slug: product.slug,
+                thumbnailUrl: product.thumbnailUrl,
+                price: product.price,
+              },
+            ]
+          : [];
+      }),
+      categories: categories.map(presentCategoryRef),
+      brands,
+    };
+  }
+
+  /** Sizes, colors and price range to filter by, optionally within a category. */
+  async filters(query: { categoryId?: string; categorySlug?: string }) {
+    const scope = await this.categoryScope(
+      query.categoryId,
+      query.categorySlug,
+    );
+    const where = {
+      status: 'ACTIVE' as const,
+      categoryId: scope ? { in: scope } : undefined,
+    };
+    const [variants, prices] = await Promise.all([
+      this.prisma.productVariant.findMany({
+        where: { product: where },
+        select: { options: true },
+      }),
+      this.prisma.product.findMany({
+        where,
+        select: { basePrice: true, discountPrice: true },
+      }),
+    ]);
+    const values = (key: 'size' | 'color') => [
+      ...new Set(
+        variants
+          .map((row) => (row.options as Record<string, unknown> | null)?.[key])
+          .filter(
+            (value): value is string =>
+              typeof value === 'string' && value !== '',
+          ),
+      ),
+    ];
+    const amounts = prices.map(effectivePrice);
+    return {
+      sizes: values('size'),
+      colors: values('color').sort(),
+      minPrice: amounts.length ? amounts.reduce((a, b) => Math.min(a, b)) : 0,
+      maxPrice: amounts.length ? amounts.reduce((a, b) => Math.max(a, b)) : 0,
+    };
+  }
+
+  /** Products that appear most often in the same orders as this one. */
+  async boughtTogether(productId: string) {
+    await this.ensureActiveProduct(productId);
+    const rows = await this.prisma.$queryRaw<Array<{ id: string }>>`
+      SELECT other."productId" AS "id"
+      FROM "OrderItem" mine
+      JOIN "OrderItem" other ON other."orderId" = mine."orderId"
+        AND other."productId" <> mine."productId"
+      JOIN "Order" o ON o."id" = mine."orderId" AND o."status" NOT IN ('CANCELLED', 'REFUNDED')
+      JOIN "Product" p ON p."id" = other."productId" AND p."status" = 'ACTIVE'
+      WHERE mine."productId" = ${productId}::uuid
+      GROUP BY other."productId"
+      ORDER BY COUNT(DISTINCT other."orderId") DESC, other."productId"
+      LIMIT 8`;
+    return this.productsInOrder(rows.map((row) => row.id));
+  }
+
+  /** Active products by id, keeping the given order. */
+  async productsInOrder(ids: string[]) {
+    if (!ids.length) return [];
+    const products = await this.prisma.product.findMany({
+      where: { id: { in: ids }, status: 'ACTIVE' },
+      include: STORE_PRODUCT_INCLUDE,
+    });
+    const byId = new Map(products.map((product) => [product.id, product]));
+    return this.presentProducts(
+      ids.map((id) => byId.get(id)).filter((product) => product !== undefined),
+    );
+  }
+
   async product(idOrSlug: string) {
     const product = await this.prisma.product.findFirst({
       where: { ...byIdOrSlug(idOrSlug), status: 'ACTIVE' },
       include: STORE_PRODUCT_INCLUDE,
     });
-    if (!product) throw new NotFoundException('Product not found.');
+    if (!product) throw new NotFoundException(err('product.notFound'));
     const related = product.categoryId
       ? await this.prisma.product.findMany({
           where: {
@@ -302,7 +470,7 @@ export class CatalogService {
       where: { id: productId, status: 'ACTIVE' },
       select: { id: true, name: true },
     });
-    if (!product) throw new NotFoundException('Product not found.');
+    if (!product) throw new NotFoundException(err('product.notFound'));
     return product;
   }
 
@@ -310,16 +478,27 @@ export class CatalogService {
     query: StoreProductQueryDto,
   ): Promise<Prisma.ProductWhereInput> {
     const and: Prisma.ProductWhereInput[] = [];
-    const search = containsInsensitive(query.search);
-    if (search) {
+    if (query.search?.trim()) {
       and.push({
-        OR: [
-          { name: search },
-          { sku: search },
-          { shortDescription: search },
-          { description: search },
-        ],
+        id: { in: await searchProductIds(this.prisma, query.search) },
       });
+    }
+    const options = [
+      ...(query.size
+        ? [{ options: { path: ['size'], equals: query.size } }]
+        : []),
+      ...(query.color
+        ? [{ options: { path: ['color'], equals: query.color } }]
+        : []),
+    ];
+    if (options.length) and.push({ variants: { some: { AND: options } } });
+    if (query.minRating) {
+      const rated = await this.prisma.review.groupBy({
+        by: ['productId'],
+        where: { status: 'APPROVED', productId: { not: null } },
+        having: { rating: { _avg: { gte: query.minRating } } },
+      });
+      and.push({ id: { in: rated.map((row) => row.productId as string) } });
     }
     if (query.minPrice !== undefined || query.maxPrice !== undefined) {
       const range = { gte: query.minPrice, lte: query.maxPrice };
@@ -331,7 +510,10 @@ export class CatalogService {
       });
     }
     if (query.inStock) {
-      and.push({ OR: [{ trackInventory: false }, { stock: { gt: 0 } }] });
+      and.push({
+        availability: { not: 'UNAVAILABLE' },
+        OR: [{ trackInventory: false }, { stock: { gt: 0 } }],
+      });
     }
     if (query.onSale) {
       and.push({ discountPrice: { not: null } });
@@ -392,7 +574,8 @@ export class CatalogService {
     _count: { select: { products: { where: { status: 'ACTIVE' as const } } } },
   };
 
-  private presentCategory(category: any) {
+  private presentCategory(row: any) {
+    const category = localized(row, CATEGORY_TEXT);
     return {
       id: category.id,
       name: category.name,

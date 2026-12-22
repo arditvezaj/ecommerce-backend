@@ -10,6 +10,7 @@ import {
   Req,
   UseGuards,
 } from '@nestjs/common';
+import { Throttle } from '@nestjs/throttler';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { CurrentCustomer } from '../auth/current-customer.decorator';
 import { CustomerJwtGuard } from '../auth/customer-jwt.guard';
@@ -41,6 +42,21 @@ export class StoreOrdersController {
     @Param('id', ParseUUIDPipe) id: string,
   ) {
     return this.orders.get(customer.id, id);
+  }
+
+  /**
+   * `{ payment }`: Stripe Payment Sheet parameters to pay (or retry paying) a
+   * pending online order. 409 payment.notPayable when the order is paid,
+   * cancelled or uses an offline method.
+   */
+  @Post(':id/payment')
+  @HttpCode(200)
+  @Throttle({ default: { limit: 20, ttl: 60_000 } })
+  pay(
+    @CurrentCustomer() customer: AuthenticatedCustomer,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.orders.pay(customer.id, id);
   }
 
   @Post(':id/cancel')

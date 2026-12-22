@@ -35,7 +35,7 @@ export class MailService {
     if (!this.configured) throw new Error('SMTP is not configured.');
     const info = await this.transport().sendMail({
       from:
-        this.config.get<string>('MAIL_FROM') ??
+        this.config.get<string>('MAIL_FROM') ||
         this.config.get<string>('SMTP_USER'),
       to: message.to,
       subject: message.subject,
@@ -49,13 +49,14 @@ export class MailService {
 
   private transport() {
     if (!this.transporter) {
-      const port = Number(this.config.get<string>('SMTP_PORT') ?? 587);
+      const port = Number(this.config.get<string>('SMTP_PORT') || 587);
       const user = this.config.get<string>('SMTP_USER');
       this.transporter = createTransport({
         host: this.config.get<string>('SMTP_HOST'),
         port,
         secure:
-          (this.config.get<string>('SMTP_SECURE') ?? String(port === 465)) ===
+          // '||': .env.example ships SMTP_SECURE empty, which means "default".
+          (this.config.get<string>('SMTP_SECURE') || String(port === 465)) ===
           'true',
         auth: user
           ? { user, pass: this.config.get<string>('SMTP_PASS') }
