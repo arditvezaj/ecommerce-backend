@@ -42,6 +42,12 @@ export class CreateTaxDto {
   @IsString()
   region?: string;
 
+  /** Matches Product.taxClass, e.g. "standard" or "reduced". */
+  @IsOptional()
+  @IsString()
+  @MaxLength(40)
+  taxClass?: string;
+
   @IsOptional()
   @IsBoolean()
   active?: boolean;

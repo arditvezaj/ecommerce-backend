@@ -2,6 +2,7 @@ import {
   IsBoolean,
   IsEmail,
   IsIn,
+  IsInt,
   IsNumber,
   IsObject,
   IsOptional,
@@ -9,6 +10,7 @@ import {
   IsUrl,
   IsUUID,
   Length,
+  Max,
   MaxLength,
   Min,
   ValidateIf,
@@ -70,6 +72,54 @@ export class UpdateSettingsDto {
   @IsOptional()
   @IsBoolean()
   lowStockDigestEnabled?: boolean;
+
+  /** PRODUCT: each product's taxRate. DESTINATION: tax rules by delivery country. */
+  @IsOptional()
+  @IsIn(['PRODUCT', 'DESTINATION'])
+  taxMode?: string;
+
+  /** Days after delivery a return can be requested; 0 turns returns off. */
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(365)
+  returnWindowDays?: number;
+
+  /** Remind customers who agreed to offers about a cart left this long. */
+  @IsOptional()
+  @IsBoolean()
+  abandonedCartEnabled?: boolean;
+
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(720)
+  abandonedCartHours?: number;
+
+  @IsOptional()
+  @IsBoolean()
+  loyaltyEnabled?: boolean;
+
+  /** Points earned per whole currency unit spent on goods. */
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(1000)
+  loyaltyPointsPerUnit?: number;
+
+  /** What one point is worth when spent. */
+  @IsOptional()
+  @IsNumber({ maxDecimalPlaces: 4 })
+  @Min(0)
+  @Max(1000)
+  loyaltyPointValue?: number;
+
+  /** For both sides once a referred customer's first order is delivered and paid. */
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(1_000_000)
+  referralPoints?: number;
 
   /** Seller address printed on invoices (multi-line). Empty string clears it. */
   @IsOptional()

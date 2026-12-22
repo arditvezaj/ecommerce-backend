@@ -83,6 +83,7 @@ export class TaxesService {
         rate: dto.rate,
         country: dto.country,
         region: dto.region,
+        taxClass: dto.taxClass?.trim().toLowerCase() || undefined,
         active: dto.active,
       },
     });
@@ -105,6 +106,7 @@ export class TaxesService {
         rate: dto.rate,
         country: dto.country,
         region: dto.region,
+        taxClass: dto.taxClass?.trim().toLowerCase() || undefined,
         active: dto.active,
       },
     });

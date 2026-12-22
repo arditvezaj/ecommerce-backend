@@ -124,6 +124,14 @@ export class SettingsService {
         dto.defaultWarehouseId === '' ? null : dto.defaultWarehouseId,
       orderApprovalThreshold: dto.orderApprovalThreshold,
       lowStockDigestEnabled: dto.lowStockDigestEnabled,
+      taxMode: dto.taxMode,
+      returnWindowDays: dto.returnWindowDays,
+      abandonedCartEnabled: dto.abandonedCartEnabled,
+      abandonedCartHours: dto.abandonedCartHours,
+      loyaltyEnabled: dto.loyaltyEnabled,
+      loyaltyPointsPerUnit: dto.loyaltyPointsPerUnit,
+      loyaltyPointValue: dto.loyaltyPointValue,
+      referralPoints: dto.referralPoints,
       metadata: dto.metadata as Prisma.InputJsonValue | undefined,
     };
 
@@ -153,6 +161,7 @@ export class SettingsService {
       defaultCurrency: settings.currency,
       defaultWarehouseId: settings.defaultWarehouseId ?? '',
       orderApprovalThreshold: toNumber(settings.orderApprovalThreshold),
+      loyaltyPointValue: toNumber(settings.loyaltyPointValue),
     };
   }
 }
