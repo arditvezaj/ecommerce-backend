@@ -11,13 +11,15 @@ export interface StockDeltaInput {
   reason?: string;
   note?: string;
   actorId?: string | null;
+  /** Defaults to the store's default warehouse. */
+  warehouseId?: string;
   /** Reject the change if it would take product/variant stock below zero. */
   preventNegative?: boolean;
 }
 
 /**
  * Applies an incremental stock change inside a transaction: updates the
- * variant and product stock counters, the default-warehouse inventory item
+ * variant and product stock counters, the warehouse's inventory item
  * and records a stock movement. Used by storefront checkout (sale) and by
  * order cancellation/refund (return), so both paths keep the ledger in step.
  */
@@ -89,7 +91,8 @@ export async function applyStockDelta(
     });
   }
 
-  const warehouseId = await resolveDefaultWarehouseId(tx);
+  const warehouseId =
+    input.warehouseId ?? (await resolveDefaultWarehouseId(tx));
   if (!warehouseId) return null;
 
   const existing = await tx.inventoryItem.findFirst({
