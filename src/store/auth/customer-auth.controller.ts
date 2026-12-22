@@ -16,7 +16,8 @@ import {
 import { FileInterceptor } from '@nestjs/platform-express';
 import { Throttle } from '@nestjs/throttler';
 import { ApiBearerAuth, ApiBody, ApiConsumes, ApiTags } from '@nestjs/swagger';
-import { imageUploadOptions, publicUploadUrl } from '../common/image-upload';
+import { StorageService } from '../../common/storage/storage.service';
+import { imageUploadOptions } from '../common/image-upload';
 import type { AuthenticatedCustomer } from '../common/store.types';
 import { CurrentCustomer } from './current-customer.decorator';
 import { CustomerAuthService } from './customer-auth.service';
@@ -32,6 +33,7 @@ import {
   ForgotPasswordDto,
   RegisterCustomerDto,
   ResetPasswordDto,
+  SocialLoginDto,
   UpdateCustomerProfileDto,
   VerifyEmailDto,
 } from './dto/customer-auth.dto';
@@ -44,7 +46,10 @@ const EMAIL_THROTTLE = { default: { limit: 5, ttl: 60_000 } };
 @ApiTags('store-auth')
 @Controller('store/auth')
 export class CustomerAuthController {
-  constructor(private readonly auth: CustomerAuthService) {}
+  constructor(
+    private readonly auth: CustomerAuthService,
+    private readonly storage: StorageService,
+  ) {}
 
   @Post('register')
   @Throttle(AUTH_THROTTLE)
@@ -65,6 +70,21 @@ export class CustomerAuthController {
     @Headers('user-agent') userAgent?: string,
   ) {
     return this.auth.login(dto.email, dto.password, { ip, userAgent });
+  }
+
+  /**
+   * `{ customer, tokens, created }`. Enabled per provider by GOOGLE_CLIENT_IDS /
+   * APPLE_CLIENT_IDS (see `socialLogin` in GET /store/config).
+   */
+  @Post('social')
+  @HttpCode(200)
+  @Throttle(AUTH_THROTTLE)
+  social(
+    @Body() dto: SocialLoginDto,
+    @Ip() ip: string,
+    @Headers('user-agent') userAgent?: string,
+  ) {
+    return this.auth.socialLogin(dto, { ip, userAgent });
   }
 
   @Post('refresh')
@@ -158,15 +178,13 @@ export class CustomerAuthController {
       properties: { file: { type: 'string', format: 'binary' } },
     },
   })
-  uploadAvatar(
+  async uploadAvatar(
     @CurrentCustomer() customer: AuthenticatedCustomer,
     @UploadedFile() file?: Express.Multer.File,
   ) {
     if (!file) throw new BadRequestException(err('upload.imageRequired'));
-    return this.auth.updateAvatar(
-      customer.id,
-      publicUploadUrl('avatars', file.filename),
-    );
+    const { url } = await this.storage.store('avatars', file);
+    return this.auth.updateAvatar(customer.id, url);
   }
 
   @Post('change-password')
@@ -191,6 +209,6 @@ export class CustomerAuthController {
     @CurrentCustomer() customer: AuthenticatedCustomer,
     @Body() dto: DeleteCustomerAccountDto,
   ) {
-    return this.auth.deleteAccount(customer.id, dto.password);
+    return this.auth.deleteAccount(customer.id, dto);
   }
 }

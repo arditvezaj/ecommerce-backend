@@ -15,9 +15,11 @@ import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { RequirePermissions } from '../common/decorators/permissions.decorator';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { PermissionsGuard } from '../common/guards/permissions.guard';
+import { auditFrom } from '../common/request-audit';
 import type { AuthenticatedUser, RequestWithContext } from '../common/types';
 import { CustomersService } from './customers.service';
 import {
+  AdjustPointsDto,
   CustomerQueryDto,
   UpdateCustomerDto,
   UpdateCustomerStatusDto,
@@ -58,6 +60,23 @@ export class CustomersController {
   @RequirePermissions('users', 'view')
   get(@Param('id', ParseUUIDPipe) id: string) {
     return this.customers.get(id);
+  }
+
+  /** `{ points, history }` */
+  @Get(':id/points')
+  @RequirePermissions('users', 'view')
+  points(@Param('id', ParseUUIDPipe) id: string) {
+    return this.customers.points(id);
+  }
+
+  @Post(':id/points')
+  @RequirePermissions('users', 'update')
+  adjustPoints(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: AdjustPointsDto,
+    @Req() req: RequestWithContext,
+  ) {
+    return this.customers.adjustPoints(id, dto, auditFrom(req));
   }
 
   @Patch(':id')

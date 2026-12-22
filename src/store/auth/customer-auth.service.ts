@@ -2,6 +2,7 @@ import {
   BadRequestException,
   ConflictException,
   Injectable,
+  Optional,
   UnauthorizedException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
@@ -13,12 +14,15 @@ import { presentCustomer } from '../common/store-presenters';
 import { isUuid } from '../common/store.types';
 import {
   ChangeCustomerPasswordDto,
+  DeleteCustomerAccountDto,
   RegisterCustomerDto,
   ResetPasswordDto,
+  SocialLoginDto,
   UpdateCustomerProfileDto,
   VerifyEmailDto,
 } from './dto/customer-auth.dto';
 import { CustomerAuthCodesService } from './customer-auth-codes.service';
+import { SocialIdentityService } from './social-identity.service';
 import { customerAccessSecret } from './customer-jwt.strategy';
 import { err } from '../../common/i18n/translate';
 
@@ -40,6 +44,7 @@ export class CustomerAuthService {
     private readonly jwt: JwtService,
     private readonly config: ConfigService,
     private readonly codes: CustomerAuthCodesService,
+    @Optional() private readonly social?: SocialIdentityService,
   ) {}
 
   async register(dto: RegisterCustomerDto, context: ClientContext = {}) {
@@ -63,6 +68,7 @@ export class CustomerAuthService {
         phone: dto.phone?.trim() || undefined,
         passwordHash: await argon2.hash(dto.password),
         lastLoginAt: new Date(),
+        ...(await this.consent(dto)),
       },
     });
     // Registration never waits for (or fails on) the email.
@@ -70,6 +76,109 @@ export class CustomerAuthService {
     return {
       customer: presentCustomer(customer),
       tokens: await this.issueTokens(customer.id, context),
+    };
+  }
+
+  /**
+   * Google or Apple sign-in; creates the account the first time. An existing
+   * account with the same address is joined only because the provider
+   * vouches for that address. If that account never confirmed it, someone
+   * else may have made it: their password, sessions and devices are removed.
+   */
+  async socialLogin(dto: SocialLoginDto, context: ClientContext = {}) {
+    if (!this.social)
+      throw new BadRequestException(err('auth.socialUnavailable'));
+    const identity = await this.social.verify(
+      dto.provider,
+      dto.idToken,
+      dto.nonce,
+    );
+    const key = { provider: identity.provider, subject: identity.subject };
+    const linked = await this.prisma.customerIdentity.findUnique({
+      where: { provider_subject: key },
+      include: { customer: true },
+    });
+    let customer = linked?.customer ?? null;
+    let created = false;
+    if (!customer) {
+      const email = identity.verifiedEmail;
+      if (!email) throw new BadRequestException(err('auth.socialEmailMissing'));
+      const existing = await this.prisma.customer.findUnique({
+        where: { email },
+      });
+      if (existing && existing.status !== 'ACTIVE')
+        throw new UnauthorizedException(err('auth.accountSuspended'));
+      const consent = existing ? {} : await this.consent(dto);
+      customer = await this.prisma.$transaction(async (tx) => {
+        if (!existing) {
+          created = true;
+          return tx.customer.create({
+            data: {
+              email,
+              name: dto.name?.trim() || identity.name || email.split('@')[0],
+              emailVerifiedAt: new Date(),
+              identities: { create: key },
+              ...consent,
+            },
+          });
+        }
+        const unproven = !existing.emailVerifiedAt;
+        if (unproven) {
+          await tx.customerRefreshToken.deleteMany({
+            where: { customerId: existing.id },
+          });
+          await tx.devicePushToken.deleteMany({
+            where: { customerId: existing.id },
+          });
+        }
+        return tx.customer.update({
+          where: { id: existing.id },
+          data: {
+            identities: { create: key },
+            ...(unproven
+              ? { emailVerifiedAt: new Date(), passwordHash: null }
+              : {}),
+          },
+        });
+      });
+    }
+    if (customer.status !== 'ACTIVE')
+      throw new UnauthorizedException(err('auth.accountSuspended'));
+    const updated = await this.prisma.customer.update({
+      where: { id: customer.id },
+      data: { lastLoginAt: new Date() },
+    });
+    if (updated.emailVerifiedAt)
+      await this.attachGuestOrders(updated.id, updated.email);
+    return {
+      customer: presentCustomer(updated),
+      tokens: await this.issueTokens(updated.id, context),
+      /** True right after sign-up: show terms or welcome screens. */
+      created,
+    };
+  }
+
+  /** Consent and referral given at sign-up. */
+  private async consent(dto: {
+    marketingOptIn?: boolean;
+    termsVersion?: number;
+    referralCode?: string;
+  }) {
+    const code = dto.referralCode?.trim().toUpperCase();
+    const referrer = code
+      ? await this.prisma.customer.findFirst({
+          where: { referralCode: code, status: 'ACTIVE' },
+          select: { id: true },
+        })
+      : null;
+    if (code && !referrer)
+      throw new BadRequestException(err('referral.invalid'));
+    return {
+      ...(dto.marketingOptIn ? { marketingOptInAt: new Date() } : {}),
+      ...(dto.termsVersion
+        ? { termsAcceptedAt: new Date(), termsVersion: dto.termsVersion }
+        : {}),
+      ...(referrer ? { referredById: referrer.id } : {}),
     };
   }
 
@@ -350,6 +459,9 @@ export class CustomerAuthService {
         name: dto.name?.trim(),
         phone: dto.phone === undefined ? undefined : dto.phone.trim() || null,
         avatarUrl: dto.avatarUrl,
+        ...(dto.marketingOptIn === undefined
+          ? {}
+          : { marketingOptInAt: dto.marketingOptIn ? new Date() : null }),
       },
     });
     return presentCustomer(customer);
@@ -402,8 +514,8 @@ export class CustomerAuthService {
    * sign-up). Personal data is erased; orders are kept, detached from any
    * identifying details, for accounting.
    */
-  async deleteAccount(customerId: string, password: string) {
-    await this.verifyPassword(customerId, password);
+  async deleteAccount(customerId: string, dto: DeleteCustomerAccountDto) {
+    await this.confirmOwner(customerId, dto);
     await this.prisma.$transaction([
       this.prisma.customerAddress.deleteMany({ where: { customerId } }),
       this.prisma.cartItem.deleteMany({ where: { customerId } }),
@@ -412,9 +524,26 @@ export class CustomerAuthService {
       this.prisma.customerRefreshToken.deleteMany({ where: { customerId } }),
       this.prisma.customerAuthCode.deleteMany({ where: { customerId } }),
       this.prisma.notification.deleteMany({ where: { customerId } }),
+      this.prisma.customerIdentity.deleteMany({ where: { customerId } }),
+      this.prisma.stockAlert.deleteMany({ where: { customerId } }),
+      this.prisma.productView.deleteMany({ where: { customerId } }),
+      this.prisma.loyaltyTransaction.deleteMany({ where: { customerId } }),
+      this.prisma.supportTicket.deleteMany({ where: { customerId } }),
+      this.prisma.couponRedemption.updateMany({
+        where: { customerId },
+        data: { email: '' },
+      }),
+      this.prisma.returnRequest.updateMany({
+        where: { customerId },
+        data: { comment: null, photos: [] },
+      }),
       this.prisma.review.updateMany({
         where: { customerId },
-        data: { customerName: 'Deleted customer', customerEmail: null },
+        data: {
+          customerName: 'Deleted customer',
+          customerEmail: null,
+          images: [],
+        },
       }),
       this.prisma.customer.update({
         where: { id: customerId },
@@ -426,11 +555,36 @@ export class CustomerAuthService {
           passwordHash: null,
           emailVerifiedAt: null,
           stripeCustomerId: null,
+          marketingOptInAt: null,
+          loyaltyPoints: 0,
+          referralCode: null,
+          referredById: null,
           status: 'DEACTIVATED',
         },
       }),
     ]);
     return { success: true };
+  }
+
+  /** The password, or a fresh sign-in with an identity of this very account. */
+  private async confirmOwner(
+    customerId: string,
+    dto: DeleteCustomerAccountDto,
+  ) {
+    if (dto.provider && dto.idToken && this.social) {
+      const { provider, subject } = await this.social.verify(
+        dto.provider,
+        dto.idToken,
+        dto.nonce,
+      );
+      const own = await this.prisma.customerIdentity.findFirst({
+        where: { customerId, provider, subject },
+        select: { id: true },
+      });
+      if (!own) throw new UnauthorizedException(err('auth.socialInvalid'));
+      return;
+    }
+    await this.verifyPassword(customerId, dto.password ?? '');
   }
 
   private async verifyPassword(customerId: string, password: string) {

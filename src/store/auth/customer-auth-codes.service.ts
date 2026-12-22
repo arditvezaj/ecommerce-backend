@@ -45,6 +45,12 @@ const DEEP_LINK_PATH: Record<CustomerAuthCodePurpose, string> = {
 export const sha256 = (value: string) =>
   createHash('sha256').update(value).digest('hex');
 
+/** Address that opens the mobile app, e.g. agmarket://cart. */
+export const appLink = (configured: string | undefined, path: string) => {
+  const base = configured || 'agmarket://';
+  return `${base}${base.endsWith('/') ? '' : '/'}${path}`;
+};
+
 export const generateCode = () =>
   String(randomInt(0, 1_000_000)).padStart(6, '0');
 
@@ -236,9 +242,10 @@ export class CustomerAuthCodesService {
 
   /** Deep link into the app, e.g. agmarket://reset-password?token=… */
   deepLink(purpose: CustomerAuthCodePurpose, token: string) {
-    const base = this.config.get<string>('APP_DEEP_LINK_BASE') || 'agmarket://';
-    const glue = base.endsWith('/') ? '' : '/';
-    return `${base}${glue}${DEEP_LINK_PATH[purpose]}?token=${encodeURIComponent(token)}`;
+    return appLink(
+      this.config.get<string>('APP_DEEP_LINK_BASE'),
+      `${DEEP_LINK_PATH[purpose]}?token=${encodeURIComponent(token)}`,
+    );
   }
 
   /** Single use: only the first of two concurrent requests gets the row. */
