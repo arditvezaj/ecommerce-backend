@@ -1,3 +1,4 @@
+import { FEATURE_MESSAGES } from './feature-messages';
 import type { StoreLocale } from './locale';
 
 type Copy = Record<StoreLocale, string>;
@@ -1111,6 +1112,7 @@ export const MESSAGES = {
     de: 'Der Code darf nur Buchstaben, Ziffern, - und _ enthalten (max. 32).',
     sr: 'Kod može sadržati samo slova, cifre, - i _ (najviše 32).',
   },
+  ...FEATURE_MESSAGES,
 } satisfies Record<string, Copy>;
 
 export type MessageKey = keyof typeof MESSAGES;

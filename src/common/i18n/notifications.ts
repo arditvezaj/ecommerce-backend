@@ -18,6 +18,22 @@ export const NOTIFICATION_KEYS = [
   'outOfStock',
   'paymentReceived',
   'paymentFailed',
+  'orderShippedTracked',
+  'orderPartRefunded',
+  'approvalNeeded',
+  'returnRequested',
+  'returnApproved',
+  'returnRejected',
+  'returnReceived',
+  'paymentDispute',
+  'orderAssigned',
+  'backInStock',
+  'priceDrop',
+  'cartReminder',
+  'supportReply',
+  'supportTicket',
+  'reviewReply',
+  'pointsEarned',
 ] as const;
 
 export type NotificationKey = (typeof NOTIFICATION_KEYS)[number];
