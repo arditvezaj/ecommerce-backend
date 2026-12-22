@@ -731,6 +731,9 @@ async function seedHistory(ctx: {
               unitPrice: line.unitPrice,
               taxRate: PRODUCT_TAX_RATE,
               totalPrice: line.lineTotal,
+              costPrice: line.product.def.cost,
+              // The share of the order discount, split like at checkout.
+              discountTotal: subtotal > 0 ? money((discountTotal * line.lineTotal) / subtotal) : 0,
               refundedQuantity: refunded ? line.quantity : 0,
             })),
           },
