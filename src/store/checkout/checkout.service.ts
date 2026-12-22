@@ -10,7 +10,11 @@ import { Prisma } from '@prisma/client';
 import { randomBytes } from 'crypto';
 import { AuditLogsService } from '../../audit-logs/audit-logs.service';
 import { bestEffort } from '../../common/utils/best-effort';
+import { toNumber } from '../../common/utils/number';
+import { spendGiftCard } from '../../gift-cards/gift-card-ledger';
 import { applyStockDelta } from '../../inventory/stock-ledger';
+import { addPoints } from '../../loyalty/loyalty-ledger';
+import type { StaffOrderDto } from '../../orders/dto/order-operations.dto';
 import {
   isOnlineProvider,
   OrderPaymentsService,
@@ -64,10 +68,21 @@ export interface GuestBuyer {
   items: QuoteItemInput[];
 }
 
-/** Who is buying: a signed-in customer (their server cart) or a guest (lines sent along). */
+/** Who is buying: a signed-in customer (their server cart), a guest, or staff on someone's behalf (lines sent along). */
 export type Buyer =
   | { kind: 'customer'; customer: AuthenticatedCustomer }
-  | { kind: 'guest'; guest: GuestBuyer };
+  | { kind: 'guest'; guest: GuestBuyer }
+  | { kind: 'staff'; staff: StaffBuyer };
+
+/** An order staff take by phone: an existing customer or just contact details. */
+export interface StaffBuyer {
+  actorId: string;
+  customer: { id: string; email: string } | null;
+  name?: string;
+  email?: string;
+  phone?: string;
+  items: QuoteItemInput[];
+}
 
 /** The checkout fields both kinds of buyer share. */
 type CheckoutInput = Pick<
@@ -78,6 +93,8 @@ type CheckoutInput = Pick<
   | 'shippingMethodId'
   | 'paymentMethodId'
   | 'couponCode'
+  | 'giftCardCode'
+  | 'loyaltyPoints'
   | 'note'
 >;
 
@@ -88,8 +105,22 @@ export interface CheckoutContext {
   acceptLanguage?: string;
 }
 
-const buyerEmail = (buyer: Buyer) =>
-  buyer.kind === 'customer' ? buyer.customer.email : buyer.guest.email;
+const buyerEmail = (buyer: Buyer) => {
+  if (buyer.kind === 'customer') return buyer.customer.email;
+  if (buyer.kind === 'guest') return buyer.guest.email;
+  return buyer.staff.customer?.email ?? buyer.staff.email;
+};
+
+const buyerCustomerId = (buyer: Buyer) => {
+  if (buyer.kind === 'customer') return buyer.customer.id;
+  return buyer.kind === 'staff' ? (buyer.staff.customer?.id ?? null) : null;
+};
+
+const sourceNote = {
+  customer: 'Order placed from the mobile app.',
+  guest: 'Order placed from the mobile app (guest checkout).',
+  staff: 'Order taken by staff.',
+} as const;
 
 @Injectable()
 export class CheckoutService {
@@ -138,6 +169,37 @@ export class CheckoutService {
     return this.placeOrder({ kind: 'guest', guest }, dto, context);
   }
 
+  /** Phone or counter order: same pricing and stock rules, offline payment only. */
+  async checkoutByStaff(
+    dto: StaffOrderDto,
+    context: CheckoutContext & { actorId: string },
+  ) {
+    const customer = dto.customerId
+      ? await this.prisma.customer.findUnique({
+          where: { id: dto.customerId },
+          select: { id: true, email: true },
+        })
+      : null;
+    if (dto.customerId && !customer)
+      throw new BadRequestException(err('customer.notFound'));
+    return this.placeOrder(
+      {
+        kind: 'staff',
+        staff: {
+          actorId: context.actorId,
+          customer,
+          name: dto.name?.trim(),
+          email: dto.email?.toLowerCase().trim(),
+          phone: dto.phone?.trim() || undefined,
+          items: dto.items,
+        },
+      },
+      dto,
+      // The staff member's language is not the buyer's: use the store's.
+      { ...context, acceptLanguage: undefined },
+    );
+  }
+
   private async placeOrder(
     buyer: Buyer,
     dto: CheckoutInput,
@@ -178,17 +240,21 @@ export class CheckoutService {
         module: 'orders',
         targetId: placed.id,
         targetLabel: placed.number,
-        metadata:
-          buyer.kind === 'customer'
-            ? { source: 'store', customerId: buyer.customer.id }
-            : { source: 'store', guest: true },
+        ...(buyer.kind === 'staff' ? { actorId: buyer.staff.actorId } : {}),
+        metadata: {
+          source: buyer.kind === 'staff' ? 'staff' : 'store',
+          ...(buyerCustomerId(buyer)
+            ? { customerId: buyerCustomerId(buyer) }
+            : { guest: true }),
+        },
         requestId: context.requestId,
         ip: context.ip,
       }),
     );
-    if (buyer.kind === 'customer') {
+    const customerId = buyerCustomerId(buyer);
+    if (customerId) {
       await bestEffort(this.logger, `Notification for ${placed.number}`, () =>
-        this.notifier.notify(buyer.customer.id, {
+        this.notifier.notify(customerId, {
           text: { key: 'orderReceived', params: { number: placed.number } },
           module: 'orders',
           targetId: placed.id,
@@ -257,16 +323,31 @@ export class CheckoutService {
     });
     if (!paymentMethod)
       issues.push('The selected payment method is not available.');
+    // Only the customer's own app can take a card payment.
+    else if (buyer.kind === 'staff' && isOnlineProvider(paymentMethod.provider))
+      issues.push('Staff orders must use an offline payment method.');
 
     // Re-priced inside the transaction so totals match the stock we reserve.
     const options = {
       couponCode: dto.couponCode,
       shippingMethodId: dto.shippingMethodId,
+      destination: shippingAddress
+        ? { country: shippingAddress.country, city: shippingAddress.city }
+        : undefined,
+      giftCardCode: dto.giftCardCode,
+      loyaltyPoints: dto.loyaltyPoints,
+      customerId: buyerCustomerId(buyer) ?? undefined,
+      email: buyerEmail(buyer),
+      forOrder: true,
     };
     const quote =
       buyer.kind === 'customer'
         ? await this.pricing.quote(buyer.customer.id, options, tx)
-        : await this.pricing.quoteItems(buyer.guest.items, options, tx);
+        : await this.pricing.quoteItems(
+            buyer.kind === 'guest' ? buyer.guest.items : buyer.staff.items,
+            options,
+            tx,
+          );
     const { summary } = quote;
     if (quote.items.length === 0) issues.push(t('cart.empty'));
     for (const item of quote.items.filter((line) => !line.available)) {
@@ -278,6 +359,8 @@ export class CheckoutService {
     }
     if (dto.couponCode && summary.couponError) issues.push(summary.couponError);
     if (summary.shippingError) issues.push(summary.shippingError);
+    if (summary.loyaltyError) issues.push(summary.loyaltyError);
+    if (summary.giftCardError) issues.push(summary.giftCardError);
     if (issues.length) {
       throw new BadRequestException(invalid(issues, 'errors.checkoutFailed'));
     }
@@ -322,18 +405,38 @@ export class CheckoutService {
     const online =
       isOnlineProvider(paymentMethod!.provider) &&
       Boolean(this.payments?.onlineEnabled) &&
-      summary.total > 0;
-    const guest = buyer.kind === 'guest' ? buyer.guest : null;
+      summary.amountDue > 0;
+    const paidByGiftCard = Boolean(summary.giftCard) && summary.amountDue === 0;
+    const settings = await tx.appSettings.findUnique({
+      where: { singleton: true },
+      select: { orderApprovalThreshold: true },
+    });
+    const threshold = toNumber(settings?.orderApprovalThreshold);
+    const customerId = buyerCustomerId(buyer);
+    const email = buyerEmail(buyer);
+    const contact =
+      buyer.kind === 'guest'
+        ? buyer.guest
+        : buyer.kind === 'staff' && !customerId
+          ? buyer.staff
+          : null;
     const order = await tx.order.create({
       data: {
         number,
-        customerId: buyer.kind === 'customer' ? buyer.customer.id : null,
-        guestEmail: guest?.email,
-        guestName: guest?.name,
-        guestPhone: guest?.phone,
+        customerId,
+        source: buyer.kind === 'staff' ? 'staff' : 'store',
+        guestEmail: contact?.email,
+        guestName: contact?.name,
+        guestPhone: contact?.phone,
         guestAccessTokenHash,
         status: 'PENDING',
-        paymentStatus: 'PENDING',
+        paymentStatus: paidByGiftCard ? 'PAID' : 'PENDING',
+        paidAt: paidByGiftCard ? new Date() : undefined,
+        requiresApproval: threshold > 0 && summary.total >= threshold,
+        giftCardId: summary.giftCard?.id,
+        giftCardTotal: summary.giftCard?.amount,
+        loyaltyPointsUsed: summary.loyaltyPointsUsed,
+        loyaltyDiscount: summary.loyaltyDiscount,
         paymentProvider: online ? STRIPE_PROVIDER : null,
         paymentDueAt: online ? this.payments!.paymentDueAt() : null,
         subtotal: summary.subtotal,
@@ -361,26 +464,61 @@ export class CheckoutService {
             unitPrice: item.unitPrice,
             taxRate: item.taxRate,
             totalPrice: item.lineTotal,
+            discountTotal: item.discount ?? 0,
+            costPrice: item.costPrice,
           })),
         },
         timeline: {
           create: {
             status: 'PENDING',
-            note: guest
-              ? 'Order placed from the mobile app (guest checkout).'
-              : 'Order placed from the mobile app.',
+            note: sourceNote[buyer.kind],
+            actorId: buyer.kind === 'staff' ? buyer.staff.actorId : undefined,
             // Marks that this order took stock out, so cancellation/refund
             // knows it must return it (see OrdersService.restock).
             metadata: {
-              source: 'store',
+              source: buyer.kind === 'staff' ? 'staff' : 'store',
               stockReserved: true,
-              guest: Boolean(guest),
+              guest: buyer.kind === 'guest',
             },
           },
         },
       },
       include: STORE_ORDER_INCLUDE,
     });
+
+    if (summary.coupon) {
+      await tx.couponRedemption.create({
+        data: {
+          couponId: summary.coupon.id,
+          orderId: order.id,
+          customerId,
+          email: email ?? '',
+        },
+      });
+    }
+    if (
+      summary.giftCard &&
+      !(await spendGiftCard(
+        tx,
+        summary.giftCard.id,
+        summary.giftCard.amount,
+        order.id,
+      ))
+    ) {
+      throw new BadRequestException(
+        invalid([t('giftCard.invalid')], 'errors.checkoutFailed'),
+      );
+    }
+    if (customerId && summary.loyaltyPointsUsed > 0) {
+      await addPoints(tx, {
+        customerId,
+        orderId: order.id,
+        type: 'redeem',
+        points: -summary.loyaltyPointsUsed,
+        note: number,
+        key: `redeem:${order.id}`,
+      });
+    }
 
     if (buyer.kind === 'customer') {
       await tx.cartItem.deleteMany({
@@ -389,7 +527,7 @@ export class CheckoutService {
     }
     // Committed with the order: exactly one confirmation per order, and it
     // survives a crash right after checkout.
-    await this.emails.enqueueOrderConfirmation(tx, order.id, buyerEmail(buyer));
+    if (email) await this.emails.enqueueOrderConfirmation(tx, order.id, email);
     return order;
   }
 
@@ -401,6 +539,8 @@ export class CheckoutService {
   private async alertStaff(order: {
     id: string;
     number: string;
+    requiresApproval: boolean;
+    grandTotal: unknown;
     items: Array<{ productId: string | null; quantity: number }>;
   }) {
     if (!this.staff) return;
@@ -413,6 +553,21 @@ export class CheckoutService {
       targetId: order.id,
       audience: { module: 'orders', action: 'update' },
     });
+    if (order.requiresApproval) {
+      const settings = await this.store.settings();
+      await this.staff.notify({
+        text: {
+          key: 'approvalNeeded',
+          params: {
+            number: order.number,
+            amount: `${toNumber(order.grandTotal).toFixed(2)} ${settings?.currency ?? 'EUR'}`,
+          },
+        },
+        module: 'orders',
+        targetId: order.id,
+        audience: { module: 'orders', action: 'approve' },
+      });
+    }
 
     const sold = new Map<string, number>();
     for (const item of order.items) {

@@ -5,7 +5,11 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
-import { AddCartItemDto, CartQuoteQueryDto } from './dto/cart.dto';
+import {
+  AddCartItemDto,
+  CartQuoteQueryDto,
+  quoteOptions,
+} from './dto/cart.dto';
 import { MAX_LINE_QUANTITY, PricingService } from './pricing.service';
 import { err } from '../../common/i18n/translate';
 
@@ -17,7 +21,7 @@ export class CartService {
   ) {}
 
   get(customerId: string, options: CartQuoteQueryDto = {}) {
-    return this.pricing.quote(customerId, options);
+    return this.pricing.quote(customerId, quoteOptions(options));
   }
 
   async addItem(customerId: string, dto: AddCartItemDto) {

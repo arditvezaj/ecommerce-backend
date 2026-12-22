@@ -1,9 +1,12 @@
 import { Injectable } from '@nestjs/common';
 import type { Coupon, Prisma } from '@prisma/client';
+import { localized } from '../../common/i18n/localize';
 import { t } from '../../common/i18n/translate';
+import { countryCode, plain } from '../../common/utils/country';
 import { roundMoney, toNumber } from '../../common/utils/number';
 import { PrismaService } from '../../prisma/prisma.service';
 import { freeShippingThreshold } from '../catalog/catalog.service';
+import { hashGiftCardCode } from '../../gift-cards/gift-card-ledger';
 import { effectivePrice } from '../common/store-presenters';
 
 export const MAX_LINE_QUANTITY = 99;
@@ -18,6 +21,18 @@ export interface QuoteItemInput {
 export interface QuoteOptions {
   couponCode?: string;
   shippingMethodId?: string;
+  /** Where it ships to: decides zone rates and destination tax. */
+  destination?: { country?: string; city?: string };
+  giftCardCode?: string;
+  /** Loyalty points to spend; signed-in customers only. */
+  loyaltyPoints?: number;
+  /** Who is buying, for per-customer coupon rules and points. */
+  customerId?: string;
+  email?: string;
+  /** Re-pricing an order that already uses the coupon: skip its limits and dates. */
+  couponAlreadyUsed?: boolean;
+  /** For creating an order: names in the store's language, plus unit costs. */
+  forOrder?: boolean;
 }
 
 export interface QuoteLine {
@@ -35,6 +50,17 @@ export interface QuoteLine {
   available: boolean;
   unavailableReason: string | null;
   maxQuantity: number;
+  /** This line's share of the discount (coupon and points). */
+  discount?: number;
+  /** Only with `forOrder`; never sent to customers. */
+  costPrice?: number | null;
+}
+
+/** Product facts pricing needs but customers don't see. */
+interface LineFacts {
+  categoryIds: string[];
+  weightGrams: number;
+  taxClass: string;
 }
 
 export interface QuoteCoupon {
@@ -59,6 +85,14 @@ export interface Quote {
     couponError?: string;
     shippingMethod: { id: string; name: string; price: number } | null;
     shippingError?: string;
+    /** Points spent and the discount they give (already in discountTotal). */
+    loyaltyPointsUsed: number;
+    loyaltyDiscount: number;
+    loyaltyError?: string;
+    giftCard: { id: string; last4: string; amount: number } | null;
+    giftCardError?: string;
+    /** What is left to pay after the gift card: `total` minus its amount. */
+    amountDue: number;
   };
 }
 
@@ -110,6 +144,8 @@ const PRODUCT_INCLUDE = {
  */
 @Injectable()
 export class PricingService {
+  private readonly facts = new WeakMap<QuoteLine, LineFacts>();
+
   constructor(private readonly prisma: PrismaService) {}
 
   async quote(
@@ -123,8 +159,8 @@ export class PricingService {
       include: { variant: true, product: { include: PRODUCT_INCLUDE } },
     });
     return this.price(
-      rows.map((row) => this.line(row)),
-      options,
+      rows.map((row) => this.line(row, options.forOrder)),
+      { ...options, customerId },
       client,
     );
   }
@@ -182,20 +218,62 @@ export class PricingService {
         : null;
       if (entry.variantId && !variant) {
         return {
-          ...this.line({
-            id: key,
-            quantity: entry.quantity,
-            product,
-            variant: null,
-          }),
+          ...this.line(
+            { id: key, quantity: entry.quantity, product, variant: null },
+            options.forOrder,
+          ),
           variantId: entry.variantId,
           available: false,
           unavailableReason: t('cart.optionMismatch'),
         };
       }
-      return this.line({ id: key, quantity: entry.quantity, product, variant });
+      return this.line(
+        { id: key, quantity: entry.quantity, product, variant },
+        options.forOrder,
+      );
     });
     return this.price(lines, options, client);
+  }
+
+  /** Every active delivery method, priced for these lines and address. */
+  async shippingOptions(input: QuoteItemInput[], options: QuoteOptions) {
+    const methods = await this.prisma.shippingMethod.findMany({
+      where: { active: true },
+      include: { rates: { include: { zone: true } } },
+      orderBy: { baseRate: 'asc' },
+    });
+    const country = options.destination?.country
+      ? countryCode(options.destination.country)
+      : undefined;
+    return Promise.all(
+      methods.map(async (method) => {
+        const { items, summary } = await this.quoteItems(input, {
+          ...options,
+          shippingMethodId: method.id,
+        });
+        const weight = items
+          .filter((item) => item.available)
+          .reduce(
+            (sum, item) =>
+              sum + (this.facts.get(item)?.weightGrams ?? 0) * item.quantity,
+            0,
+          );
+        const rate = shippingRate(
+          method.rates,
+          country,
+          options.destination?.city,
+          weight,
+        );
+        return {
+          id: method.id,
+          name: method.name,
+          description: method.description,
+          estimatedDays: rate?.estimatedDays ?? method.estimatedDays,
+          available: !summary.shippingError,
+          price: summary.shippingTotal,
+        };
+      }),
+    );
   }
 
   private missingLine(
@@ -230,6 +308,11 @@ export class PricingService {
       where: { singleton: true },
     });
     const payable = items.filter((item) => item.available);
+    const country = options.destination?.country
+      ? countryCode(options.destination.country)
+      : undefined;
+    if (settings?.taxMode === 'DESTINATION' && country)
+      await this.applyDestinationTax(items, country, client);
     const subtotal = roundMoney(
       payable.reduce((sum, item) => sum + item.lineTotal, 0),
     );
@@ -238,10 +321,27 @@ export class PricingService {
     let couponError: string | undefined;
     let discountTotal = 0;
     let freeShipping = false;
+    /** Unrounded discount per payable line. */
+    const discounts = payable.map(() => 0);
     const code = options.couponCode?.trim().toUpperCase();
     if (code) {
       const record = await client.coupon.findUnique({ where: { code } });
-      const rejection = couponRejection(record, subtotal);
+      const eligible =
+        record && !couponRejectionSkips(options, record, subtotal)
+          ? await this.eligibleLines(record, payable, client)
+          : [];
+      const eligibleTotal = roundMoney(
+        eligible.reduce((sum, index) => sum + payable[index].lineTotal, 0),
+      );
+      const rejection = options.couponAlreadyUsed
+        ? null
+        : (couponRejection(record, subtotal) ??
+          (record && !eligible.length && payable.length
+            ? t('coupon.noEligibleItems')
+            : null) ??
+          (record
+            ? await this.customerRejection(record, options, client)
+            : null));
       if (rejection || !record) {
         couponError = rejection ?? t('coupon.invalid');
       } else {
@@ -252,8 +352,51 @@ export class PricingService {
           value: toNumber(record.value),
           usageLimit: record.usageLimit,
         };
-        discountTotal = couponDiscount(coupon.type, coupon.value, subtotal);
+        discountTotal = couponDiscount(
+          coupon.type,
+          coupon.value,
+          eligibleTotal,
+        );
+        for (const index of eligible)
+          discounts[index] =
+            (discountTotal * payable[index].lineTotal) / (eligibleTotal || 1);
         freeShipping = coupon.type === 'FREE_SHIPPING';
+      }
+    }
+
+    // Points come off what the coupon left of the goods.
+    let loyaltyPointsUsed = 0;
+    let loyaltyDiscount = 0;
+    let loyaltyError: string | undefined;
+    if (options.loyaltyPoints) {
+      const pointValue = toNumber(settings?.loyaltyPointValue);
+      const owner = options.customerId
+        ? await client.customer.findUnique({
+            where: { id: options.customerId },
+            select: { loyaltyPoints: true },
+          })
+        : null;
+      if (!settings?.loyaltyEnabled || !owner || pointValue <= 0) {
+        loyaltyError = t('loyalty.unavailable');
+      } else if (options.loyaltyPoints > owner.loyaltyPoints) {
+        loyaltyError = t('loyalty.notEnough', { points: owner.loyaltyPoints });
+      } else {
+        const open = roundMoney(subtotal - discountTotal);
+        // Never spend more points than the goods cost.
+        loyaltyPointsUsed = Math.min(
+          options.loyaltyPoints,
+          Math.ceil(roundMoney(open / pointValue)),
+        );
+        loyaltyDiscount = Math.min(
+          roundMoney(loyaltyPointsUsed * pointValue),
+          open,
+        );
+        payable.forEach((item, index) => {
+          discounts[index] +=
+            (loyaltyDiscount * (item.lineTotal - discounts[index])) /
+            (open || 1);
+        });
+        discountTotal = roundMoney(discountTotal + loyaltyDiscount);
       }
     }
 
@@ -263,12 +406,25 @@ export class PricingService {
     if (options.shippingMethodId) {
       const method = await client.shippingMethod.findFirst({
         where: { id: options.shippingMethodId, active: true },
+        include: { rates: { include: { zone: true } } },
       });
       if (!method) {
         shippingError = t('shipping.unavailable');
       } else {
         const threshold = freeShippingThreshold(method.rules);
-        const price = toNumber(method.baseRate);
+        const weight = payable.reduce(
+          (sum, item) =>
+            sum + (this.facts.get(item)?.weightGrams ?? 0) * item.quantity,
+          0,
+        );
+        const rate = shippingRate(
+          method.rates ?? [],
+          country,
+          options.destination?.city,
+          weight,
+        );
+        if (rate === null) shippingError = t('shipping.notDelivered');
+        const price = toNumber(rate ? rate.price : method.baseRate);
         shippingTotal =
           freeShipping ||
           (threshold !== null && subtotal >= threshold) ||
@@ -279,15 +435,44 @@ export class PricingService {
       }
     }
 
-    // Tax is charged on what the customer actually pays for goods, so an
-    // order-level discount reduces each line's taxable amount proportionally.
-    const discountRatio = subtotal > 0 ? 1 - discountTotal / subtotal : 0;
+    // Tax is charged on what the customer actually pays for goods, so each
+    // line's share of the discount reduces its taxable amount.
     const taxTotal = roundMoney(
       payable.reduce(
-        (sum, item) => sum + (item.lineTotal * item.taxRate) / 100,
+        (sum, item, index) =>
+          sum + ((item.lineTotal - discounts[index]) * item.taxRate) / 100,
         0,
-      ) * discountRatio,
+      ),
     );
+    payable.forEach((item, index) => {
+      item.discount = roundMoney(discounts[index]);
+    });
+    const total = roundMoney(
+      subtotal - discountTotal + taxTotal + shippingTotal,
+    );
+
+    // A gift card is a way to pay, not a discount: tax and total stay the same.
+    let giftCard: Quote['summary']['giftCard'] = null;
+    let giftCardError: string | undefined;
+    if (options.giftCardCode) {
+      const card = await client.giftCard.findUnique({
+        where: { codeHash: hashGiftCardCode(options.giftCardCode) },
+      });
+      if (
+        !card?.active ||
+        (card.expiresAt !== null && card.expiresAt <= new Date())
+      ) {
+        giftCardError = t('giftCard.invalid');
+      } else if (toNumber(card.balance) <= 0) {
+        giftCardError = t('giftCard.empty');
+      } else {
+        giftCard = {
+          id: card.id,
+          last4: card.last4,
+          amount: Math.min(toNumber(card.balance), total),
+        };
+      }
+    }
 
     return {
       items,
@@ -297,18 +482,111 @@ export class PricingService {
         discountTotal,
         taxTotal,
         shippingTotal,
-        total: roundMoney(subtotal - discountTotal + taxTotal + shippingTotal),
+        total,
         currency: settings?.currency ?? 'EUR',
         coupon,
         ...(couponError ? { couponError } : {}),
         shippingMethod,
         ...(shippingError ? { shippingError } : {}),
+        loyaltyPointsUsed,
+        loyaltyDiscount,
+        ...(loyaltyError ? { loyaltyError } : {}),
+        giftCard,
+        ...(giftCardError ? { giftCardError } : {}),
+        amountDue: roundMoney(total - (giftCard?.amount ?? 0)),
       },
     };
   }
 
-  private line(row: any): QuoteLine {
-    const product = row.product;
+  /** Replaces product tax rates with the tax rule of the delivery country. */
+  private async applyDestinationTax(
+    items: QuoteLine[],
+    country: string,
+    client: Prisma.TransactionClient,
+  ) {
+    const rules = await client.taxRule.findMany({
+      where: { active: true, country },
+      orderBy: { rate: 'desc' },
+    });
+    if (!rules.length) return;
+    for (const item of items) {
+      const taxClass = this.facts.get(item)?.taxClass ?? 'standard';
+      const rule =
+        rules.find((candidate) => candidate.taxClass === taxClass) ??
+        rules.find((candidate) => candidate.taxClass === 'standard');
+      if (rule) item.taxRate = toNumber(rule.rate);
+    }
+  }
+
+  /** Indexes of the lines a coupon discounts. */
+  private async eligibleLines(
+    coupon: Coupon,
+    lines: QuoteLine[],
+    client: Prisma.TransactionClient,
+  ) {
+    const products = coupon.productIds ?? [];
+    const wanted = new Set(coupon.categoryIds ?? []);
+    const all = lines.map((_, index) => index);
+    if (!products.length && !wanted.size) return all;
+    if (wanted.size) {
+      const categories = await client.category.findMany({
+        select: { id: true, parentId: true },
+      });
+      for (let grown = true; grown;) {
+        grown = false;
+        for (const { id, parentId } of categories) {
+          if (parentId && wanted.has(parentId) && !wanted.has(id)) {
+            wanted.add(id);
+            grown = true;
+          }
+        }
+      }
+    }
+    return all.filter(
+      (index) =>
+        products.includes(lines[index].productId) ||
+        this.facts.get(lines[index])?.categoryIds.some((id) => wanted.has(id)),
+    );
+  }
+
+  /** Per-customer rules; a guest is recognised by email once it is known. */
+  private async customerRejection(
+    coupon: Coupon,
+    options: QuoteOptions,
+    client: Prisma.TransactionClient,
+  ) {
+    if (!coupon.perCustomerLimit && !coupon.firstOrderOnly) return null;
+    const email = options.email?.toLowerCase().trim();
+    if (!options.customerId && !email) return null;
+    const who = [
+      ...(options.customerId ? [{ customerId: options.customerId }] : []),
+    ];
+    if (coupon.perCustomerLimit) {
+      const uses = await client.couponRedemption.count({
+        where: {
+          couponId: coupon.id,
+          OR: [...who, ...(email ? [{ email }] : [])],
+        },
+      });
+      if (uses >= coupon.perCustomerLimit) return t('coupon.customerLimit');
+    }
+    if (coupon.firstOrderOnly) {
+      const orders = await client.order.count({
+        where: {
+          status: { not: 'CANCELLED' },
+          OR: [
+            ...who,
+            ...(email ? [{ guestEmail: email }, { customer: { email } }] : []),
+          ],
+        },
+      });
+      if (orders > 0) return t('coupon.firstOrderOnly');
+    }
+    return null;
+  }
+
+  private line(row: any, forOrder = false): QuoteLine {
+    const product = forOrder ? row.product : localized(row.product, ['name']);
     const variant = row.variant;
     const tracks = product.trackInventory !== false;
     const stock = variant ? variant.stock : product.stock;
@@ -330,7 +608,7 @@ export class PricingService {
     else if (row.quantity > maxQuantity)
       unavailableReason = t('cart.onlyLeft', { count: maxQuantity });
 
-    return {
+    const line: QuoteLine = {
       id: row.id,
       productId: product.id,
       variantId: variant?.id ?? null,
@@ -345,6 +623,60 @@ export class PricingService {
       available: unavailableReason === null,
       unavailableReason,
       maxQuantity,
+      ...(forOrder
+        ? {
+            costPrice:
+              product.costPrice === null || product.costPrice === undefined
+                ? null
+                : toNumber(product.costPrice),
+          }
+        : {}),
     };
+    this.facts.set(line, {
+      categoryIds: [product.categoryId, product.subcategoryId].filter(Boolean),
+      weightGrams: product.weightGrams ?? 0,
+      taxClass: product.taxClass ?? 'standard',
+    });
+    return line;
   }
+}
+
+/** Whether the basic checks already reject the coupon, so its lines don't matter. */
+const couponRejectionSkips = (
+  options: QuoteOptions,
+  coupon: Coupon,
+  subtotal: number,
+) => !options.couponAlreadyUsed && couponRejection(coupon, subtotal) !== null;
+
+type RateWithZone = Prisma.ShippingRateGetPayload<{ include: { zone: true } }>;
+
+/**
+ * The rate for a destination and parcel weight. City zones beat country
+ * zones; then the lowest price wins. `undefined`: the method has no zone
+ * rates, or the address isn't known yet (its base rate applies). `null`: it
+ * doesn't deliver there.
+ */
+export function shippingRate(
+  rates: RateWithZone[],
+  country: string | undefined,
+  city: string | undefined,
+  weightGrams: number,
+): RateWithZone | null | undefined {
+  if (!rates.length || !country) return undefined;
+  const town = city ? plain(city) : '';
+  const matches = rates.filter(
+    ({ zone, minWeightGrams, maxWeightGrams }) =>
+      zone.active &&
+      zone.countries.some((code) => countryCode(code) === country) &&
+      (!zone.cities.length ||
+        zone.cities.some((name) => plain(name) === town)) &&
+      weightGrams >= minWeightGrams &&
+      (maxWeightGrams === null || weightGrams < maxWeightGrams),
+  );
+  matches.sort(
+    (a, b) =>
+      Number(b.zone.cities.length > 0) - Number(a.zone.cities.length > 0) ||
+      toNumber(a.price) - toNumber(b.price),
+  );
+  return matches[0] ?? null;
 }

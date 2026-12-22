@@ -1,6 +1,8 @@
 import { PartialType } from '@nestjs/swagger';
 import { Transform } from 'class-transformer';
 import {
+  ArrayMaxSize,
+  IsArray,
   IsBoolean,
   IsDateString,
   IsIn,
@@ -8,6 +10,7 @@ import {
   IsNumber,
   IsOptional,
   IsString,
+  IsUUID,
   Max,
   Min,
 } from 'class-validator';
@@ -100,6 +103,30 @@ export class CreateDealDto {
   @IsInt()
   @Min(1)
   usageLimit?: number | null;
+
+  /** Uses per customer (or guest email). */
+  @EmptyToNull()
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  perCustomerLimit?: number | null;
+
+  @IsOptional()
+  @IsBoolean()
+  firstOrderOnly?: boolean;
+
+  /** Discount only these products and/or categories; both empty = everything. */
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(500)
+  @IsUUID(undefined, { each: true })
+  productIds?: string[];
+
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(500)
+  @IsUUID(undefined, { each: true })
+  categoryIds?: string[];
 }
 
 export class UpdateDealDto extends PartialType(CreateDealDto) {}

@@ -44,8 +44,12 @@ const quote = (overrides: Record<string, any> = {}) => ({
     taxTotal: 20,
     shippingTotal: 5,
     total: 125,
+    amountDue: 125,
     currency: 'USD',
     coupon: null,
+    giftCard: null,
+    loyaltyPointsUsed: 0,
+    loyaltyDiscount: 0,
     shippingMethod: { id: 'ship-1', name: 'Standard', price: 5 },
   },
   ...overrides,
@@ -56,6 +60,14 @@ const setup = (quoteValue: any = quote()) => {
     customerAddress: { findFirst: jest.fn() },
     paymentMethod: { findFirst: jest.fn().mockResolvedValue({ id: 'pay-1' }) },
     coupon: { updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
+    couponRedemption: { create: jest.fn().mockResolvedValue({}) },
+    appSettings: { findUnique: jest.fn().mockResolvedValue(null) },
+    giftCard: { updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
+    giftCardTransaction: { create: jest.fn().mockResolvedValue({}) },
+    loyaltyTransaction: {
+      createMany: jest.fn().mockResolvedValue({ count: 1 }),
+    },
+    customer: { update: jest.fn().mockResolvedValue({}) },
     order: {
       create: jest.fn().mockImplementation(({ data }) =>
         Promise.resolve({
@@ -152,7 +164,14 @@ describe('CheckoutService', () => {
 
     expect(pricing.quote).toHaveBeenCalledWith(
       'cust-1',
-      { couponCode: undefined, shippingMethodId: 'ship-1' },
+      {
+        couponCode: undefined,
+        shippingMethodId: 'ship-1',
+        destination: { country: 'HU', city: 'Town' },
+        customerId: 'cust-1',
+        email: 'c@ag-market.com',
+        forOrder: true,
+      },
       tx,
     );
     expect(applyStockDelta).toHaveBeenCalledWith(
@@ -398,7 +417,10 @@ describe('CheckoutService', () => {
       expect(pricing.quote).not.toHaveBeenCalled();
       expect(pricing.quoteItems).toHaveBeenCalledWith(
         guestDto.items,
-        { couponCode: undefined, shippingMethodId: 'ship-1' },
+        expect.objectContaining({
+          couponCode: undefined,
+          shippingMethodId: 'ship-1',
+        }),
         tx,
       );
       const data = tx.order.create.mock.calls[0][0].data;

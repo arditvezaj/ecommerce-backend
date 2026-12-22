@@ -5,10 +5,12 @@ import {
   ArrayNotEmpty,
   IsArray,
   IsEmail,
+  IsInt,
   IsOptional,
   IsString,
   IsUUID,
   MaxLength,
+  Min,
   MinLength,
   ValidateNested,
 } from 'class-validator';
@@ -81,6 +83,19 @@ export class CheckoutDto {
   @MaxLength(64)
   couponCode?: string;
 
+  /** Gift card to pay (part of) the total with. */
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  giftCardCode?: string;
+
+  /** Loyalty points to spend. */
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  loyaltyPoints?: number;
+
   @IsOptional()
   @IsString()
   @MaxLength(1000)
@@ -130,6 +145,12 @@ export class GuestCheckoutDto {
   @IsString()
   @MaxLength(64)
   couponCode?: string;
+
+  /** Gift card to pay (part of) the total with. */
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  giftCardCode?: string;
 
   @IsOptional()
   @IsString()

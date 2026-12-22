@@ -230,6 +230,10 @@ export class DealsService {
       startsAt: date(dto.startsAt),
       endsAt: date(dto.endsAt),
       usageLimit: dto.usageLimit,
+      perCustomerLimit: dto.perCustomerLimit,
+      firstOrderOnly: dto.firstOrderOnly,
+      productIds: dto.productIds,
+      categoryIds: dto.categoryIds,
     };
   }
 
