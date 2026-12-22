@@ -313,8 +313,8 @@ or the REFUNDED mark).
 
 **Webhook (backend setup)**: in the Stripe dashboard add an endpoint
 `https://<api>/store/payments/stripe/webhook` with events
-`payment_intent.succeeded` and `payment_intent.payment_failed`, and put its
-signing secret in `STRIPE_WEBHOOK_SECRET`. The endpoint has no auth: it checks
+`payment_intent.succeeded`, `payment_intent.payment_failed`, `refund.created`
+and `charge.dispute.created`, `.updated`, `.closed`, and put its signing secret in `STRIPE_WEBHOOK_SECRET`. The endpoint has no auth: it checks
 the `Stripe-Signature` over the raw body (400 if wrong), applies each event
 once (redeliveries answer `{ received: true, duplicate: true }`) and is not
 rate-limited. Locally: `stripe listen --forward-to localhost:4000/store/payments/stripe/webhook`.
@@ -378,7 +378,78 @@ old access token keeps working.
 New notification keys: `paymentReceived` (customer), `paymentFailed` (staff).
 All in sq, en, de and sr.
 
-## Not included yet
+## Shopping features added later
+
+**Config.** `GET /store/config` adds `returnWindowDays`, `loyalty`
+(`{ pointsPerUnit, pointValue, referralPoints }`, null when off) and
+`socialLogin` (`{ google, apple }`: which buttons to show).
+
+**Google and Apple sign-in.** `POST /store/auth/social`
+`{ provider: 'google' | 'apple', idToken, nonce?, name?, marketingOptIn?, termsVersion?, referralCode? }` →
+`{ customer, tokens, created }`. Send the raw `nonce`; the token may hold it
+or its SHA-256. Apple gives the name only to the app and only the first time:
+pass it as `name`. An existing account with the same address is joined; if that
+address was never confirmed, its password and sessions are removed. Errors:
+`auth.socialUnavailable`, `auth.socialInvalid`, `auth.socialEmailMissing`.
+
+**Customer fields.** `hasPassword`, `marketingOptIn`, `loyaltyPoints`,
+`termsVersion`. `POST /store/auth/register` also takes `marketingOptIn`,
+`termsVersion`, `referralCode` (400 `referral.invalid`); `PATCH /store/auth/me`
+takes `marketingOptIn`. `POST /store/auth/me/accept-terms` `{ version }`.
+`GET /store/auth/me/export`: all stored data as JSON. `DELETE /store/auth/me`
+takes `{ password }`, or `{ provider, idToken, nonce? }` when `hasPassword` is false.
+
+**Finding products.** `GET /store/search/suggestions?q=` → `{ products, categories, brands }`;
+`GET /store/filters?categoryId=` → `{ sizes, colors, minPrice, maxPrice }`;
+product list filters `size`, `color`, `minRating`; `GET /store/products/:id/bought-together`.
+Search ignores accents and tolerates typos. Names and descriptions follow `Accept-Language`.
+
+**Cart and checkout.** `GET /store/cart`, `POST /store/cart/quote` and both
+checkouts take `giftCardCode`; signed-in ones also `loyaltyPoints`. Send `country`
+and `city` with cart and quote once the address is known: delivery prices and
+tax can depend on them. The summary adds `giftCard`, `giftCardError`,
+`loyaltyPointsUsed`, `loyaltyDiscount`, `loyaltyError` and `amountDue` (what is
+left to pay; `total` is before the gift card). `POST /store/cart/shipping-options`
+`{ items, country?, city? }` → `[{ id, name, description, estimatedDays, available, price }]`.
+`POST /store/gift-cards/balance` `{ code }` → `{ last4, balance, expiresAt }` (404 `giftCard.invalid`).
+
+**Orders.** New fields: `shipments[]` (`carrier`, `trackingNumber`, `trackingUrl`,
+`status`, `items`), `refunds[]`, `refundedTotal`, `giftCardTotal`, `giftCardLast4`,
+`loyaltyDiscount`, `amountDue`, `canRequestReturn`; `paymentStatus` can be
+`partially_refunded`. `GET /store/orders/:id/refunds/:refundId/credit-note` is a PDF.
+`POST /store/orders/:id/reorder` puts the products in the cart, like `/store/cart/merge`.
+
+**Returns.** `GET /store/orders/:id/returns/eligibility` →
+`{ canReturn, returnUntil, items: [{ orderItemId, name, returnableQuantity }] }`;
+`POST /store/orders/:id/returns` `{ items: [{ orderItemId, quantity }], reason, comment?, photos? }`
+with reason `damaged | wrong_item | not_as_described | changed_mind | other`;
+`GET /store/returns`; `POST /store/returns/:id/cancel` while `canCancel`. Guests:
+the same under `/store/guest-orders/:id/returns?token=`, without photos.
+`POST /store/uploads/images` (multipart `file`, signed in) → `{ url }`, for returns, reviews and support.
+
+**Alerts and history.** `GET|POST /store/alerts` `{ productId, variantId?, type: 'back_in_stock' | 'price_drop' }`
+(409 `alert.notNeeded` when it is in stock), `DELETE /store/alerts/:id`.
+`GET|POST /store/recently-viewed` `{ productId }`.
+
+**Loyalty.** `GET /store/loyalty` → `{ enabled, points, pointValue, value, pointsPerUnit, referralCode, referralPoints, referrals, history }`.
+
+**Reviews.** `POST /store/products/:id/reviews` takes `images` (up to 5 uploaded URLs); reviews show `images`, `reply`, `repliedAt`.
+
+**Help.** `GET /store/faqs`, `GET /store/pages`, `GET /store/pages/:slug` (`body` is Markdown).
+`GET|POST /store/support/tickets` `{ subject, message, orderId?, images? }`,
+`GET /store/support/tickets/:id`, `POST …/:id/messages` `{ message, images? }`; a message reopens a closed ticket.
+
+**Customer notifications** (`module` / `targetId`): `orders` / order, `returns` / return
+(push data has `orderId`), `products` / product (back in stock, price drop), `cart`,
+`support` / ticket, `reviews` / product.
+
+**Staff mode.** `POST /staff/auth/login` takes `twoFactorCode` (401
+`auth.twoFactorRequired` / `auth.twoFactorInvalid`). `/staff/lookup` also finds barcodes.
+The order operations, returns, support and stock endpoints in
+[integration.md](integration.md) work with the staff token and its permissions.
+Staff alerts add new returns and disputes (`orders`) and support messages (`support` / ticket).
+
+## Not included
 
 - PayPal (`provider: "paypal"`) is not integrated and still behaves as an offline method.
-- Partial refunds: Stripe refunds are always for the full order amount.
+- Fiscal receipts: they depend on the country's tax authority and provider.

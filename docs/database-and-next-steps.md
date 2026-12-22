@@ -123,4 +123,10 @@ NEXT_PUBLIC_API_BASE_URL=http://localhost:4000
 2. Store the returned `accessToken` and send it as `Authorization: Bearer <token>`.
 3. Use `/auth/refresh` before `accessTokenExpiresAt` to rotate refresh tokens.
 4. Connect frontend service methods to the REST endpoints in `docs/openapi.json`.
-5. Add database-backed e2e tests later with a disposable Postgres container for full CRUD verification.
+5. Run the database tests against a throwaway database (never one you need:
+   they create and delete rows):
+
+```bash
+DATABASE_URL=<url> pnpm db:deploy && DATABASE_URL=<url> pnpm db:seed
+TEST_DATABASE_URL=<url> pnpm test:e2e --runInBand
+```

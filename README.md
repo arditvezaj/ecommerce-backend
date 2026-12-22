@@ -92,6 +92,24 @@ CSV exports return JSON:
 { content, filename, mimeType: 'text/csv' }
 ```
 
+## Production
+
+1. Copy `.env.example` to `.env.production` and set at least `POSTGRES_PASSWORD`,
+   `JWT_ACCESS_SECRET`, `JWT_CUSTOMER_ACCESS_SECRET`, `TOTP_ENCRYPTION_KEY`,
+   `PUBLIC_BASE_URL`, `CORS_ORIGIN`, `DASHBOARD_URL`, SMTP and Stripe, plus
+   `ADMIN_EMAIL` and `ADMIN_PASSWORD` for the first administrator. The API
+   refuses to start with missing or example secrets.
+2. `docker compose -f docker-compose.prod.yml --env-file .env.production up -d --build`
+   migrates, creates roles, settings and the first administrator (see
+   `scripts/bootstrap.ts`), and starts the API, Redis and a nightly backup.
+3. Put a TLS proxy in front of `127.0.0.1:4000`, set `TRUST_PROXY=1`, and copy
+   `./backups` to another machine.
+
+Health checks: `GET /health/live` and `/health/ready` (database). Background
+jobs (stock digest, alerts, cart reminders) run inside the API; with several
+instances each run happens once. Optional: `S3_*` for image storage,
+`REDIS_URL` for shared rate limits, `SENTRY_DSN` for error reports.
+
 ## Verification
 
 ```bash
