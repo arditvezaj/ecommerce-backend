@@ -5,13 +5,22 @@ import type { NestExpressApplication } from '@nestjs/platform-express';
 import { AppModule } from './app.module';
 import { HttpExceptionFilter } from './common/filters/http-exception.filter';
 import { localizedValidationException } from './common/i18n/validation';
+import { initMonitoring } from './config/monitoring';
 import { setupSwagger } from './swagger';
 
 async function bootstrap() {
+  initMonitoring();
   // rawBody: the Stripe webhook verifies its signature over the exact bytes.
   const app = await NestFactory.create<NestExpressApplication>(AppModule, {
     rawBody: true,
   });
+
+  // Finish running requests and jobs when the container is stopped.
+  app.enableShutdownHooks();
+  // Behind a reverse proxy: how many proxies to trust for the client's IP,
+  // which rate limits are counted by. Never set it without a proxy.
+  const proxies = Number(process.env.TRUST_PROXY ?? 0);
+  if (proxies > 0) app.set('trust proxy', proxies);
 
   // Uploaded images are shown by the dashboard, which is another origin;
   // helmet's default (same-origin) makes browsers block them there.
@@ -40,7 +49,13 @@ async function bootstrap() {
   );
   app.useGlobalFilters(new HttpExceptionFilter());
 
-  setupSwagger(app);
+  // The API contract is public only where that is wanted.
+  if (
+    process.env.NODE_ENV !== 'production' ||
+    process.env.SWAGGER_ENABLED === 'true'
+  ) {
+    setupSwagger(app);
+  }
 
   await app.listen(process.env.PORT ?? 3000);
 }

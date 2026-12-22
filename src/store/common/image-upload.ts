@@ -41,8 +41,3 @@ export const imageUploadOptions = (folder: string) => ({
     else cb(new BadRequestException(err('upload.invalidImageType')), false);
   },
 });
-
-export const publicUploadUrl = (folder: string, filename: string) =>
-  `${process.env.PUBLIC_BASE_URL ?? 'http://localhost:3000'}${
-    process.env.UPLOAD_URL_PREFIX ?? '/uploads'
-  }/${folder}/${filename}`;

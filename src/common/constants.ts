@@ -16,6 +16,9 @@ export const PERMISSION_MODULES = [
   'notifications',
   'auditLogs',
   'settings',
+  'reports',
+  'support',
+  'content',
 ] as const;
 
 export const PERMISSION_ACTIONS = [

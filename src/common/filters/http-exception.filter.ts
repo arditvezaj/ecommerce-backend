@@ -11,6 +11,7 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import type { Response } from 'express';
+import { reportError } from '../../config/monitoring';
 import { Prisma } from '@prisma/client';
 import { ERROR_CODES } from '../constants';
 import type { StoreLocale } from '../i18n/locale';
@@ -59,6 +60,7 @@ export class HttpExceptionFilter implements ExceptionFilter {
     const normalized = this.normalize(exception, locale);
 
     if (normalized.status >= HttpStatus.INTERNAL_SERVER_ERROR) {
+      reportError(exception, request.requestId);
       this.logger.error(
         JSON.stringify({
           requestId: request.requestId,

@@ -35,6 +35,9 @@ export const MANAGER_PERMISSIONS: PermissionMap = {
   roles: { view: true },
   permissions: { view: true },
   settings: { view: true, update: true },
+  reports: { view: true, export: true },
+  support: { view: true, create: true, update: true },
+  content: { view: true, create: true, update: true },
 };
 
 export const WORKER_PERMISSIONS: PermissionMap = {
@@ -46,6 +49,7 @@ export const WORKER_PERMISSIONS: PermissionMap = {
   profile: { view: true, update: true },
   reviews: { view: true, approve: true },
   notifications: { view: true, update: true },
+  support: { view: true, update: true },
 };
 
 /**
