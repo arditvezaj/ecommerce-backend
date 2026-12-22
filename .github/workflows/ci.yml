@@ -38,6 +38,7 @@ jobs:
       - run: pnpm db:deploy
       - run: pnpm db:seed
       - run: pnpm exec eslint "{src,test}/**/*.ts"
+      - run: pnpm exec tsc --noEmit
       - run: pnpm build
       - run: pnpm test
       # One after another: the database suites share it.

@@ -1,5 +1,7 @@
 # AG Market Backend
 
+[![CI](https://github.com/arditvezaj/ecommerce-backend/actions/workflows/ci.yml/badge.svg)](https://github.com/arditvezaj/ecommerce-backend/actions/workflows/ci.yml)
+
 Production-oriented NestJS REST API for the AG Market admin dashboard (Next.js) and
 the AG Market shopping app (React Native / Expo).
 
@@ -109,6 +111,28 @@ Health checks: `GET /health/live` and `/health/ready` (database). Background
 jobs (stock digest, alerts, cart reminders) run inside the API; with several
 instances each run happens once. Optional: `S3_*` for image storage,
 `REDIS_URL` for shared rate limits, `SENTRY_DSN` for error reports.
+
+### Cloud (Supabase + Render)
+
+`render.yaml` runs the API on Render, with the database and images on Supabase.
+
+1. In Supabase, create a project (Frankfurt), turn the **Data API** off (the
+   tables have no row-level security), create a public Storage bucket named
+   `uploads` and an S3 access key.
+2. In Render, create a Blueprint from this repository and enter:
+   - `DATABASE_URL`: the **Session pooler** string (port 5432) followed by
+     `?schema=public&sslmode=require&connection_limit=5`
+   - `PUBLIC_BASE_URL`: the API's Render address
+   - `CORS_ORIGIN` and `DASHBOARD_URL`: the dashboard's address
+   - `S3_ENDPOINT`: `https://<ref>.storage.supabase.co/storage/v1/s3`
+   - `S3_PUBLIC_URL`: `https://<ref>.supabase.co/storage/v1/object/public/uploads`
+   - `S3_REGION`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`
+3. For an empty database, also set `ADMIN_EMAIL` and `ADMIN_PASSWORD`. Add SMTP
+   and Stripe variables when they are ready.
+
+Each deploy of `main` waits for CI, then runs `scripts/predeploy.sh`
+(migrations and bootstrap). Never run `db:seed`, `migrate reset` or the
+database tests against the cloud database: they add demo data or delete rows.
 
 ## Verification
 

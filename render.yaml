@@ -1,0 +1,49 @@
+# Render Blueprint: the API, built from the Dockerfile. The database and image
+# storage are on Supabase. Setup steps: README.md, "Cloud (Supabase + Render)".
+services:
+  - type: web
+    name: ag-market-api
+    runtime: docker
+    # The free plan sleeps when idle, blocks SMTP and has no preDeployCommand.
+    plan: 0.5c-512mb
+    region: frankfurt
+    branch: main
+    autoDeployTrigger: checksPass
+    healthCheckPath: /health/ready
+    preDeployCommand: sh scripts/predeploy.sh
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PORT
+        value: "4000"
+      - key: TRUST_PROXY
+        value: "1"
+      # Supabase Session pooler (port 5432), see README.
+      - key: DATABASE_URL
+        sync: false
+      - key: PUBLIC_BASE_URL
+        sync: false
+      - key: CORS_ORIGIN
+        sync: false
+      - key: DASHBOARD_URL
+        sync: false
+      - key: JWT_ACCESS_SECRET
+        generateValue: true
+      - key: JWT_CUSTOMER_ACCESS_SECRET
+        generateValue: true
+      - key: TOTP_ENCRYPTION_KEY
+        generateValue: true
+      - key: S3_BUCKET
+        value: uploads
+      - key: S3_FORCE_PATH_STYLE
+        value: "true"
+      - key: S3_REGION
+        sync: false
+      - key: S3_ENDPOINT
+        sync: false
+      - key: S3_PUBLIC_URL
+        sync: false
+      - key: S3_ACCESS_KEY_ID
+        sync: false
+      - key: S3_SECRET_ACCESS_KEY
+        sync: false
