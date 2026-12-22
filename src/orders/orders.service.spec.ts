@@ -37,6 +37,12 @@ const baseOrder = (overrides: Record<string, unknown> = {}) => ({
 const setup = (current: Record<string, unknown>) => {
   const tx = {
     coupon: { updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
+    emailJob: { createMany: jest.fn().mockResolvedValue({ count: 1 }) },
+    couponRedemption: {
+      deleteMany: jest.fn().mockResolvedValue({ count: 1 }),
+    },
+    $executeRaw: jest.fn().mockResolvedValue(0),
+    shipment: { updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
     order: {
       updateMany: jest.fn().mockResolvedValue({ count: 1 }),
       update: jest.fn(({ data }: any) =>

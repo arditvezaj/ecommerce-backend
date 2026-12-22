@@ -3,13 +3,17 @@ import {
   Logger,
   OnModuleDestroy,
   OnModuleInit,
+  Optional,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type { Prisma } from '@prisma/client';
 import { MailService } from '../../mail/mail.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { InvoicesService } from './invoices.service';
+import { resolveLocale } from '../../common/i18n/locale';
+import { OrderDocumentsService } from '../../orders/order-documents.service';
 import { buildOrderConfirmationEmail } from './order-email';
+import { buildOrderStatusEmail } from './order-status-email';
 
 export const ORDER_CONFIRMATION = 'order-confirmation';
 
@@ -33,11 +37,17 @@ export interface ClaimedEmailJob {
   maxAttempts: number;
 }
 
+const pdfAttachment = (file: { filename: string; pdf: Buffer }) => ({
+  filename: file.filename,
+  content: file.pdf,
+  contentType: 'application/pdf',
+});
+
 export const retryDelay = (attempts: number) =>
   RETRY_DELAYS_MS[Math.min(Math.max(attempts, 1), RETRY_DELAYS_MS.length) - 1];
 
 /**
- * Order-confirmation emails through a Postgres outbox (EmailJob).
+ * Order emails (confirmation, shipped, delivered, cancelled, refunded) through a Postgres outbox (EmailJob).
  *
  * Checkout inserts the job in its own transaction, so a job exists exactly
  * when an order does, and the unique (orderId, kind) key makes a second
@@ -58,6 +68,7 @@ export class OrderEmailService implements OnModuleInit, OnModuleDestroy {
     private readonly invoices: InvoicesService,
     private readonly mail: MailService,
     private readonly config: ConfigService,
+    @Optional() private readonly documents?: OrderDocumentsService,
   ) {}
 
   private get enabled() {
@@ -165,27 +176,14 @@ export class OrderEmailService implements OnModuleInit, OnModuleDestroy {
       return;
     }
     try {
-      const rendered = await this.invoices.render(job.orderId);
-      const order = await this.prisma.order.findUniqueOrThrow({
-        where: { id: job.orderId },
-        select: { number: true },
-      });
-      const buyer = rendered.invoice.buyer as { name?: string } | null;
-      const content = buildOrderConfirmationEmail(rendered.document, {
-        orderNumber: order.number,
-        customerName: buyer?.name ?? '',
-      });
+      const content =
+        job.kind === ORDER_CONFIRMATION
+          ? await this.confirmation(job.orderId)
+          : await this.statusEmail(job);
       const { messageId } = await this.mail.send({
         to: job.recipient,
         ...content,
         messageId: this.messageId(job),
-        attachments: [
-          {
-            filename: rendered.filename,
-            content: rendered.pdf,
-            contentType: 'application/pdf',
-          },
-        ],
       });
       await this.finish(job.id, {
         status: 'SENT',
@@ -193,9 +191,7 @@ export class OrderEmailService implements OnModuleInit, OnModuleDestroy {
         messageId,
         lastError: null,
       });
-      this.logger.log(
-        `Email sent: ${tag} invoice=${rendered.invoice.number} messageId=${messageId}`,
-      );
+      this.logger.log(`Email sent: ${tag} messageId=${messageId}`);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       if (job.attempts >= job.maxAttempts) {
@@ -215,6 +211,57 @@ export class OrderEmailService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
+  private async confirmation(orderId: string) {
+    const rendered = await this.invoices.render(orderId);
+    const order = await this.prisma.order.findUniqueOrThrow({
+      where: { id: orderId },
+      select: { number: true },
+    });
+    const buyer = rendered.invoice.buyer as { name?: string } | null;
+    return {
+      ...buildOrderConfirmationEmail(rendered.document, {
+        orderNumber: order.number,
+        customerName: buyer?.name ?? '',
+      }),
+      attachments: [pdfAttachment(rendered)],
+    };
+  }
+
+  /** Kinds are `<kind>` or `<kind>:<shipment or refund id>` (see queueOrderEmail). */
+  private async statusEmail(job: ClaimedEmailJob) {
+    const [kind, ref] = job.kind.split(':');
+    const [order, settings] = await Promise.all([
+      this.prisma.order.findUniqueOrThrow({
+        where: { id: job.orderId },
+        include: {
+          customer: { select: { name: true } },
+          items: true,
+          shipments: { include: { items: true } },
+          refunds: { select: { id: true, amount: true } },
+        },
+      }),
+      this.prisma.appSettings.findUnique({ where: { singleton: true } }),
+    ]);
+    const content = buildOrderStatusEmail(
+      kind,
+      ref,
+      { ...order, customerName: order.customer?.name ?? order.guestName ?? '' },
+      {
+        name: settings?.storeName ?? 'AG Market',
+        currency: settings?.currency ?? 'EUR',
+        locale: resolveLocale(order.locale, settings?.defaultLocale),
+      },
+    );
+    const creditNote =
+      kind === 'order-refunded' && ref
+        ? await this.documents?.creditNote(ref)
+        : undefined;
+    return {
+      ...content,
+      attachments: creditNote ? [pdfAttachment(creditNote)] : undefined,
+    };
+  }
+
   /** Writes the outcome only while we still hold the job (status SENDING). */
   private finish(id: string, data: Prisma.EmailJobUpdateManyMutationInput) {
     return this.prisma.emailJob.updateMany({
@@ -227,6 +274,6 @@ export class OrderEmailService implements OnModuleInit, OnModuleDestroy {
   private messageId(job: ClaimedEmailJob) {
     const from = this.config.get<string>('MAIL_FROM') ?? '';
     const domain = /@([^>\s]+)/.exec(from)?.[1] ?? 'localhost';
-    return `<${job.kind}.${job.orderId}@${domain}>`;
+    return `<${job.kind.replace(':', '.')}.${job.orderId}@${domain}>`;
   }
 }

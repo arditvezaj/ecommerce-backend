@@ -22,6 +22,10 @@ const setup = () => {
   const tx = {
     order: { updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
     coupon: { updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
+    emailJob: { createMany: jest.fn().mockResolvedValue({ count: 1 }) },
+    couponRedemption: {
+      deleteMany: jest.fn().mockResolvedValue({ count: 1 }),
+    },
     orderTimelineEvent: { create: jest.fn().mockResolvedValue({}) },
   };
   const prisma = {

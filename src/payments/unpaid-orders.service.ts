@@ -7,6 +7,7 @@ import {
 } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
 import { releaseReservation } from '../orders/order-cancellation';
+import { queueOrderEmail } from '../orders/order-mail-queue';
 import { PrismaService } from '../prisma/prisma.service';
 import { CustomerNotifierService } from '../push/customer-notifier.service';
 import {
@@ -19,7 +20,11 @@ const SWEEP_INTERVAL_MS = 60_000;
 const BATCH = 50;
 
 type OverdueOrder = Prisma.OrderGetPayload<{
-  include: { items: true; timeline: true };
+  include: {
+    items: true;
+    timeline: true;
+    customer: { select: { email: true } };
+  };
 }>;
 
 /**
@@ -79,7 +84,11 @@ export class UnpaidOrdersService implements OnModuleInit, OnModuleDestroy {
       },
       orderBy: { paymentDueAt: 'asc' },
       take: BATCH,
-      include: { items: true, timeline: true },
+      include: {
+        items: true,
+        timeline: true,
+        customer: { select: { email: true } },
+      },
     });
     let cancelled = 0;
     for (const order of overdue) {
@@ -127,6 +136,7 @@ export class UnpaidOrdersService implements OnModuleInit, OnModuleDestroy {
       });
       if (claimed.count === 0) return false;
       await releaseReservation(tx, order, 'order-unpaid');
+      await queueOrderEmail(tx, order, 'order-cancelled');
       await tx.orderTimelineEvent.create({
         data: {
           orderId: order.id,

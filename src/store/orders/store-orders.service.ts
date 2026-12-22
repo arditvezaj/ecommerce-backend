@@ -15,6 +15,8 @@ import {
   CUSTOMER_CANCELLABLE,
   releaseReservation,
 } from '../../orders/order-cancellation';
+import { isPaid } from '../../orders/order-effects';
+import { queueOrderEmail } from '../../orders/order-mail-queue';
 import { OrderPaymentsService } from '../../payments/order-payments.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { CustomerNotifierService } from '../../push/customer-notifier.service';
@@ -180,7 +182,11 @@ export class StoreOrdersService {
   ) {
     const existing = await this.prisma.order.findFirst({
       where,
-      include: { items: true, timeline: true },
+      include: {
+        items: true,
+        timeline: true,
+        customer: { select: { email: true } },
+      },
     });
     if (!existing) throw new NotFoundException(err('order.notFound'));
     if (!canCustomerCancel(existing)) {
@@ -191,15 +197,28 @@ export class StoreOrdersService {
       ? await this.payments.settleCancellation(existing)
       : { refunded: false };
 
+    // Paid entirely by gift card: the balance goes back with the cancellation.
+    const refunded =
+      settlement.refunded || (Boolean(existing.giftCardId) && isPaid(existing));
     const order = await this.prisma.$transaction(async (tx) => {
       // Conditional update: a concurrent staff status change wins cleanly.
       const claimed = await tx.order.updateMany({
-        where: { ...where, ...CUSTOMER_CANCELLABLE },
+        where: {
+          ...where,
+          ...CUSTOMER_CANCELLABLE,
+          // Staff may record a cash payment at the same moment.
+          ...(existing.paymentProvider
+            ? {}
+            : { paymentStatus: existing.paymentStatus }),
+        },
         data: {
           status: 'CANCELLED',
           paymentDueAt: null,
-          ...(settlement.refunded
-            ? { paymentStatus: 'REFUNDED' as const }
+          ...(refunded
+            ? {
+                paymentStatus: 'REFUNDED' as const,
+                refundedTotal: existing.grandTotal,
+              }
             : {}),
         },
       });
@@ -208,6 +227,7 @@ export class StoreOrdersService {
       }
       // Manual or seeded orders never took stock or a coupon use.
       await releaseReservation(tx, existing);
+      await queueOrderEmail(tx, existing, 'order-cancelled');
       await tx.orderTimelineEvent.create({
         data: {
           orderId: existing.id,

@@ -56,14 +56,18 @@ export class DashboardService {
       this.prisma.order.count({ where: { status: 'PENDING' } }),
       this.prisma.review.count({ where: { status: 'PENDING' } }),
       this.prisma.order.aggregate({
-        where: { ...inRange, paymentStatus: 'PAID' },
-        _sum: { grandTotal: true },
+        where: {
+          ...inRange,
+          paymentStatus: { in: ['PAID', 'PARTIALLY_REFUNDED'] },
+        },
+        _sum: { grandTotal: true, refundedTotal: true },
       }),
       this.prisma.order.findMany({
         where: inRange,
         select: {
           createdAt: true,
           grandTotal: true,
+          refundedTotal: true,
           paymentStatus: true,
           status: true,
         },
@@ -86,7 +90,9 @@ export class DashboardService {
       this.audit.latest(10),
     ]);
 
-    const totalRevenue = roundMoney(toNumber(revenue._sum.grandTotal));
+    const totalRevenue = roundMoney(
+      toNumber(revenue._sum.grandTotal) - toNumber(revenue._sum.refundedTotal),
+    );
     const bestSellingProducts = await this.nameBestSellers(bestSellers);
 
     return {
@@ -127,11 +133,12 @@ export class DashboardService {
     };
   }
 
-  /** One bucket per UTC day in the range, zero-filled. Revenue counts paid orders only. */
+  /** One bucket per UTC day in the range, zero-filled. Revenue counts paid orders, less refunds. */
   private salesByDay(
     orders: Array<{
       createdAt: Date;
       grandTotal: unknown;
+      refundedTotal: unknown;
       paymentStatus: string;
       status: string;
     }>,
@@ -149,8 +156,9 @@ export class DashboardService {
       const bucket = buckets.get(order.createdAt.toISOString().slice(0, 10));
       if (!bucket) continue;
       bucket.orders += 1;
-      if (order.paymentStatus === 'PAID') {
-        bucket.revenue += toNumber(order.grandTotal);
+      if (['PAID', 'PARTIALLY_REFUNDED'].includes(order.paymentStatus)) {
+        bucket.revenue +=
+          toNumber(order.grandTotal) - toNumber(order.refundedTotal);
       }
     }
     return [...buckets.entries()].map(([label, value]) => ({

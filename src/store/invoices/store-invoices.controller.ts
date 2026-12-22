@@ -30,7 +30,10 @@ import {
 } from './invoices.service';
 
 /** Sends a rendered invoice as a PDF attachment with its file name. */
-export const sendPdf = (res: Response, rendered: RenderedInvoice) => {
+export const sendPdf = (
+  res: Response,
+  rendered: Pick<RenderedInvoice, 'pdf' | 'filename'>,
+) => {
   res.set({
     'Content-Type': 'application/pdf',
     'Content-Disposition': `attachment; filename="${rendered.filename}"`,

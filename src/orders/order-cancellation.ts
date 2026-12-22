@@ -1,6 +1,22 @@
 import type { Prisma } from '@prisma/client';
 import { applyStockDelta } from '../inventory/stock-ledger';
+import { toNumber } from '../common/utils/number';
+import { releaseOrderCredits } from './order-credits';
 import { hasReservedStock } from './order-stock';
+
+/**
+ * Paid (partly) in cash or by bank: staff must hand that money back, so such
+ * orders are refunded, not cancelled. Gift card balance returns by itself.
+ */
+export const paidOffline = (order: {
+  paymentStatus: string;
+  paymentProvider?: string | null;
+  grandTotal?: unknown;
+  giftCardTotal?: unknown;
+}) =>
+  ['PAID', 'PARTIALLY_REFUNDED'].includes(order.paymentStatus) &&
+  !order.paymentProvider &&
+  toNumber(order.grandTotal) > toNumber(order.giftCardTotal);
 
 /** Orders a customer may still cancel themselves (mirrors canCustomerCancel). */
 export const CUSTOMER_CANCELLABLE: Prisma.OrderWhereInput = {
@@ -11,12 +27,17 @@ export const CUSTOMER_CANCELLABLE: Prisma.OrderWhereInput = {
 };
 
 export interface ReservedOrder {
+  id: string;
+  customerId: string | null;
+  giftCardId?: string | null;
+  loyaltyPointsUsed?: number;
   number: string;
   couponCode: string | null;
   items: Array<{
     productId: string | null;
     variantId: string | null;
     quantity: number;
+    restockedQuantity?: number;
   }>;
   timeline?: Array<{ metadata?: unknown }>;
 }
@@ -32,13 +53,15 @@ export async function releaseReservation(
   order: ReservedOrder,
   reason = 'order-cancelled',
 ) {
+  await releaseOrderCredits(tx, order);
   if (!hasReservedStock(order)) return false;
   for (const item of order.items) {
-    if (!item.productId) continue;
+    const quantity = item.quantity - (item.restockedQuantity ?? 0);
+    if (!item.productId || quantity <= 0) continue;
     await applyStockDelta(tx, {
       productId: item.productId,
       variantId: item.variantId,
-      delta: item.quantity,
+      delta: quantity,
       type: 'RETURN',
       reason,
       note: order.number,

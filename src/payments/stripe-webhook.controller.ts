@@ -4,6 +4,7 @@ import {
   Headers,
   HttpCode,
   Logger,
+  Optional,
   Post,
   Req,
   ServiceUnavailableException,
@@ -13,6 +14,7 @@ import { SkipThrottle } from '@nestjs/throttler';
 import { ApiHeader, ApiOkResponse, ApiTags } from '@nestjs/swagger';
 import type { Request } from 'express';
 import { err } from '../common/i18n/translate';
+import { RefundsService } from '../orders/refunds.service';
 import { OrderPaymentsService } from './order-payments.service';
 import { StripeGateway, type StripeEvent } from './stripe.gateway';
 
@@ -31,6 +33,7 @@ export class StripeWebhookController {
   constructor(
     private readonly gateway: StripeGateway,
     private readonly payments: OrderPaymentsService,
+    @Optional() private readonly refunds?: RefundsService,
   ) {}
 
   @Post('webhook')
@@ -59,6 +62,10 @@ export class StripeWebhookController {
         `Rejected Stripe webhook: ${error instanceof Error ? error.message : String(error)}`,
       );
       throw new BadRequestException(err('payment.webhookInvalid'));
+    }
+    if (event.type === 'refund.created' && this.refunds) {
+      const applied = await this.refunds.recordExternal(event.data.object);
+      return { received: true, ignored: !applied };
     }
     return this.payments.handleEvent(event);
   }

@@ -40,6 +40,10 @@ const setup = (existing: Record<string, unknown> = order) => {
         .mockResolvedValue({ ...existing, status: 'CANCELLED' }),
     },
     coupon: { updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
+    emailJob: { createMany: jest.fn().mockResolvedValue({ count: 1 }) },
+    couponRedemption: {
+      deleteMany: jest.fn().mockResolvedValue({ count: 1 }),
+    },
     orderTimelineEvent: { create: jest.fn().mockResolvedValue({}) },
   };
   const prisma = {

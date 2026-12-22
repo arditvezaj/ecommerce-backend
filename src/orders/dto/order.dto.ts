@@ -2,6 +2,7 @@ import { Transform } from 'class-transformer';
 import {
   IsArray,
   IsBoolean,
+  IsDateString,
   IsIn,
   IsOptional,
   IsString,
@@ -62,6 +63,29 @@ export class OrderQueryDto extends PaginationQueryDto {
   @ToBoolean()
   @IsBoolean()
   refundRequested?: boolean;
+
+  /** `true`: only orders held by the approval threshold. */
+  @IsOptional()
+  @ToBoolean()
+  @IsBoolean()
+  awaitingApproval?: boolean;
+
+  @IsOptional()
+  @IsUUID()
+  assignedToId?: string;
+
+  @IsOptional()
+  @IsIn(['store', 'staff'])
+  source?: string;
+
+  /** Created from (inclusive) / to (exclusive), ISO dates. */
+  @IsOptional()
+  @IsDateString()
+  from?: string;
+
+  @IsOptional()
+  @IsDateString()
+  to?: string;
 }
 
 export class RefundRequestDto {
@@ -74,6 +98,11 @@ export class RefundRequestDto {
 export class UpdateOrderStatusDto {
   @IsIn(ORDER_STATUS_INPUTS)
   status!: string;
+
+  /** With `delivered`: the cash was collected, so also record the payment. */
+  @IsOptional()
+  @IsBoolean()
+  paymentReceived?: boolean;
 
   /** Timeline note; falls back to `internalNotes` when omitted. */
   @IsOptional()

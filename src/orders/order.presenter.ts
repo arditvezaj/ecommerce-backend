@@ -1,4 +1,4 @@
-import { toNumber } from '../common/utils/number';
+import { roundMoney, toNullableNumber, toNumber } from '../common/utils/number';
 
 /** Prisma include used everywhere an order is presented. Never selects secrets. */
 export const ORDER_INCLUDE = {
@@ -6,6 +6,16 @@ export const ORDER_INCLUDE = {
   items: true,
   invoice: { select: { number: true, issuedAt: true } },
   timeline: { orderBy: { createdAt: 'asc' as const } },
+  assignedTo: { select: { id: true, name: true } },
+  shipments: {
+    orderBy: { shippedAt: 'asc' as const },
+    include: { items: { select: { orderItemId: true, quantity: true } } },
+  },
+  refunds: { orderBy: { createdAt: 'asc' as const } },
+  returns: {
+    orderBy: { createdAt: 'asc' as const },
+    select: { id: true, number: true, status: true },
+  },
 };
 
 const asRecord = (value: unknown): Record<string, unknown> =>
@@ -78,6 +88,31 @@ export const presentOrder = (input: any) => {
     shippingTotal: toNumber(order.shippingTotal),
     grandTotal: toNumber(order.grandTotal),
     total: toNumber(order.grandTotal),
+    refundedTotal: toNumber(order.refundedTotal),
+    giftCardTotal: toNumber(order.giftCardTotal),
+    loyaltyDiscount: toNumber(order.loyaltyDiscount),
+    /** What the buyer pays in money. */
+    amountDue: roundMoney(
+      toNumber(order.grandTotal) - toNumber(order.giftCardTotal),
+    ),
+    /** Held until POST /orders/:id/approve. */
+    awaitingApproval: Boolean(order.requiresApproval && !order.approvedAt),
+    assignedTo: order.assignedTo ?? null,
+    shipments: (order.shipments ?? []).map((shipment: any) => ({
+      ...shipment,
+      status: String(shipment.status).toLowerCase(),
+    })),
+    refunds: (order.refunds ?? []).map((refund: any) => ({
+      ...refund,
+      status: String(refund.status).toLowerCase(),
+      amount: toNumber(refund.amount),
+      paymentAmount: toNumber(refund.paymentAmount),
+      giftCardAmount: toNumber(refund.giftCardAmount),
+    })),
+    returns: (order.returns ?? []).map((row: any) => ({
+      ...row,
+      status: String(row.status).toLowerCase(),
+    })),
     customer,
     customerName: customer.name,
     shippingAddress,
@@ -101,6 +136,8 @@ export const presentOrder = (input: any) => {
       unitPrice: toNumber(item.unitPrice),
       totalPrice: toNumber(item.totalPrice),
       taxRate: toNumber(item.taxRate),
+      discountTotal: toNumber(item.discountTotal),
+      costPrice: toNullableNumber(item.costPrice),
     })),
     timeline: (order.timeline ?? []).map((event: any) => ({
       ...event,

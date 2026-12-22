@@ -16,6 +16,7 @@ import {
 } from '../common/utils/pagination';
 import { resolveOrderBy } from '../common/utils/sort';
 import { applyStockDelta } from '../inventory/stock-ledger';
+import { awardOrderPoints } from '../loyalty/loyalty-ledger';
 import { OrderPaymentsService } from '../payments/order-payments.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { CustomerNotifierService } from '../push/customer-notifier.service';
@@ -27,7 +28,12 @@ import {
   UpdateOrderStatusDto,
 } from './dto/order.dto';
 import { ORDER_INCLUDE, presentOrder } from './order.presenter';
+import { paidOffline } from './order-cancellation';
+import { releaseOrderCredits } from './order-credits';
+import { assertApproved, isPaid } from './order-effects';
+import { queueOrderEmail, type OrderMailKind } from './order-mail-queue';
 import { hasReservedStock } from './order-stock';
+import { RefundsService } from './refunds.service';
 import type { NotificationKey } from '../common/i18n/notifications';
 import { err, orderStatusWord } from '../common/i18n/translate';
 
@@ -60,6 +66,12 @@ const CUSTOMER_NOTIFICATIONS: Partial<Record<OrderStatus, NotificationKey>> = {
   REFUNDED: 'orderRefunded',
 };
 
+const STATUS_EMAILS: Partial<Record<OrderStatus, OrderMailKind>> = {
+  SHIPPED: 'order-shipped',
+  DELIVERED: 'order-delivered',
+  CANCELLED: 'order-cancelled',
+};
+
 type LoadedOrder = Prisma.OrderGetPayload<{
   include: { items: true; timeline: true };
 }>;
@@ -74,6 +86,7 @@ export class OrdersService {
     @Optional() private readonly notifier?: CustomerNotifierService,
     @Optional() private readonly staff?: StaffNotifierService,
     @Optional() private readonly payments?: OrderPaymentsService,
+    @Optional() private readonly refunds?: RefundsService,
   ) {}
 
   async list(query: OrderQueryDto) {
@@ -118,6 +131,17 @@ export class OrdersService {
     const current = await this.load(id);
     this.assertTransition(current, status);
     const restock = status === 'CANCELLED';
+    const delivered = status === 'DELIVERED';
+    if (['PROCESSING', 'SHIPPED', 'DELIVERED'].includes(status))
+      assertApproved(current);
+    if (restock && this.refunds && paidOffline(current))
+      throw new ConflictException(err('order.paidUseRefund'));
+    // Cash on delivery: the courier collected the money with the parcel.
+    const collected =
+      delivered &&
+      dto.paymentReceived === true &&
+      !current.paymentProvider &&
+      !isPaid(current);
     // Cancelling an online order refunds its card payment (or voids the
     // unpaid PaymentIntent) first; if Stripe refuses, nothing changes.
     const settlement =
@@ -133,7 +157,22 @@ export class OrdersService {
       if (restock) {
         await this.restock(tx, current, actorId);
         await this.releaseCoupon(tx, current);
+        await releaseOrderCredits(tx, current);
       }
+      if (status === 'SHIPPED' || delivered) {
+        // Marked by hand, without parcels: everything counts as shipped.
+        await tx.$executeRaw`
+          UPDATE "OrderItem" SET "shippedQuantity" = "quantity" - "refundedQuantity"
+          WHERE "orderId" = ${id}::uuid AND "shippedQuantity" < "quantity" - "refundedQuantity"`;
+        if (delivered) {
+          await tx.shipment.updateMany({
+            where: { orderId: id, status: 'SHIPPED' },
+            data: { status: 'DELIVERED', deliveredAt: new Date() },
+          });
+        }
+      }
+      const giftCardOnly =
+        restock && Boolean(current.giftCardId) && isPaid(current);
       const updated = await tx.order.update({
         where: { id },
         data: {
@@ -141,10 +180,17 @@ export class OrdersService {
           ...(status === 'CANCELLED'
             ? { ...CLEAR_REFUND_REQUEST, paymentDueAt: null }
             : {}),
-          ...(settlement.refunded
-            ? { paymentStatus: 'REFUNDED' as const }
+          ...(settlement.refunded || giftCardOnly
+            ? {
+                paymentStatus: 'REFUNDED' as const,
+                refundedTotal: current.grandTotal,
+              }
             : {}),
-          fulfillmentStatus: status === 'DELIVERED' ? 'FULFILLED' : undefined,
+          ...(collected
+            ? { paymentStatus: 'PAID' as const, paidAt: new Date() }
+            : {}),
+          ...(delivered ? { deliveredAt: new Date() } : {}),
+          fulfillmentStatus: delivered ? 'FULFILLED' : undefined,
           internalNotes: dto.internalNotes,
           timeline: {
             create: {
@@ -167,6 +213,9 @@ export class OrdersService {
         },
         include: ORDER_INCLUDE,
       });
+      if (delivered) await awardOrderPoints(tx, id);
+      const mail = STATUS_EMAILS[status];
+      if (mail) await queueOrderEmail(tx, updated, mail);
       await this.audit.write(
         {
           ...audit,
@@ -211,6 +260,15 @@ export class OrdersService {
   ) {
     const current = await this.load(id);
     this.assertTransition(current, 'REFUNDED');
+    if (this.refunds && isPaid(current)) {
+      const result = await this.refunds.create(
+        id,
+        { reason: dto.reason },
+        { full: true, actorId, audit, internalNotes: dto.internalNotes },
+      );
+      return result.order;
+    }
+    // Never paid: close the order and take the goods back; no money moves.
     // Card payments are refunded through Stripe before anything changes
     // here; a refusal leaves the order as it was (502 payment.refundFailed).
     const stripeRefund = this.payments
@@ -489,7 +547,8 @@ export class OrdersService {
   ) {
     if (!hasReservedStock(order)) return;
     for (const item of order.items) {
-      if (!item.productId) continue;
+      if (!item.productId || item.quantity <= (item.restockedQuantity ?? 0))
+        continue;
       const exists = await tx.product.findUnique({
         where: { id: item.productId },
         select: { id: true },
@@ -504,7 +563,7 @@ export class OrdersService {
       await applyStockDelta(tx, {
         productId: item.productId,
         variantId: variantExists ? item.variantId : null,
-        delta: item.quantity,
+        delta: item.quantity - (item.restockedQuantity ?? 0),
         type: 'RETURN',
         reason: 'order-return',
         note: `Order ${order.number}`,
@@ -544,6 +603,22 @@ export class OrdersService {
       paymentStatus: query.paymentStatus?.toUpperCase() as any,
       fulfillmentStatus: query.fulfillmentStatus?.toUpperCase() as any,
       customerId: query.customerId,
+      assignedToId: query.assignedToId,
+      source: query.source,
+      createdAt:
+        query.from || query.to
+          ? {
+              gte: query.from ? new Date(query.from) : undefined,
+              lt: query.to ? new Date(query.to) : undefined,
+            }
+          : undefined,
+      ...(query.awaitingApproval
+        ? {
+            requiresApproval: true,
+            approvedAt: null,
+            status: { notIn: TERMINAL },
+          }
+        : {}),
       refundRequestedAt:
         query.refundRequested === true
           ? { not: null }

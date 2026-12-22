@@ -65,6 +65,8 @@ export interface PaymentOrder {
   paymentProvider: string | null;
   paymentIntentId: string | null;
   grandTotal: unknown;
+  /** Part paid by gift card; Stripe charges only the rest. */
+  giftCardTotal?: unknown;
 }
 
 const ORDER_SELECT = {
@@ -76,6 +78,7 @@ const ORDER_SELECT = {
   paymentProvider: true,
   paymentIntentId: true,
   grandTotal: true,
+  giftCardTotal: true,
   guestEmail: true,
   guestName: true,
   customer: { select: { email: true, name: true } },
@@ -152,7 +155,9 @@ export class OrderPaymentsService {
       throw new ServiceUnavailableException(err('payment.unavailable'));
     }
 
-    const amount = toMinorUnits(toNumber(order.grandTotal));
+    const amount = toMinorUnits(
+      toNumber(order.grandTotal) - toNumber(order.giftCardTotal),
+    );
     const currency = (await this.currency()).toLowerCase();
     const email = order.customer?.email ?? order.guestEmail ?? '';
     const stripeCustomer = order.customerId
@@ -242,6 +247,9 @@ export class OrderPaymentsService {
    * acknowledged and ignored.
    */
   async handleEvent(event: StripeEvent) {
+    if (event.type.startsWith('charge.dispute.')) {
+      return this.applyDispute(event);
+    }
     if (
       event.type !== 'payment_intent.succeeded' &&
       event.type !== 'payment_intent.payment_failed'
@@ -256,6 +264,56 @@ export class OrderPaymentsService {
     return { received: true, duplicate: !applied };
   }
 
+  /** A cardholder disputed a payment: flag the order and alert managers. */
+  private async applyDispute(event: StripeEvent) {
+    const dispute = event.data.object as {
+      status: string;
+      payment_intent: string | { id: string } | null;
+    };
+    const intentId =
+      typeof dispute.payment_intent === 'string'
+        ? dispute.payment_intent
+        : dispute.payment_intent?.id;
+    const order = intentId
+      ? await this.prisma.order.findUnique({
+          where: { paymentIntentId: intentId },
+          select: { id: true, number: true, disputedAt: true },
+        })
+      : null;
+    if (!order) return { received: true, ignored: true };
+    const known = await this.prisma.paymentWebhookEvent.findUnique({
+      where: { id: event.id },
+    });
+    if (known) return { received: true, duplicate: true };
+    await this.prisma.$transaction([
+      this.prisma.paymentWebhookEvent.create({
+        data: { id: event.id, provider: STRIPE_PROVIDER, type: event.type },
+      }),
+      this.prisma.order.update({
+        where: { id: order.id },
+        data: {
+          disputeStatus: dispute.status,
+          disputedAt: order.disputedAt ?? new Date(),
+          timeline: {
+            create: {
+              status: 'DISPUTE',
+              note: `Card payment dispute: ${dispute.status.replace(/_/g, ' ')}.`,
+            },
+          },
+        },
+      }),
+    ]);
+    if (event.type === 'charge.dispute.created') {
+      await this.staff?.notify({
+        text: { key: 'paymentDispute', params: { number: order.number } },
+        module: 'orders',
+        targetId: order.id,
+        audience: { module: 'orders', action: 'approve' },
+      });
+    }
+    return { received: true, duplicate: false };
+  }
+
   /**
    * Refunds the card of a Stripe-paid order (staff refund). Call before the
    * order is marked refunded: if Stripe refuses, nothing changes. The
@@ -266,7 +324,7 @@ export class OrderPaymentsService {
   ): Promise<{ refundId: string } | null> {
     if (
       !isOnlineProvider(order.paymentProvider) ||
-      order.paymentStatus !== 'PAID' ||
+      !['PAID', 'PARTIALLY_REFUNDED'].includes(order.paymentStatus) ||
       !order.paymentIntentId
     ) {
       return null;
@@ -297,7 +355,7 @@ export class OrderPaymentsService {
     if (!isOnlineProvider(order.paymentProvider) || !order.paymentIntentId) {
       return { refunded: false };
     }
-    if (order.paymentStatus === 'PAID') {
+    if (['PAID', 'PARTIALLY_REFUNDED'].includes(order.paymentStatus)) {
       const refund = await this.refundPaidOrder(order);
       return { refunded: true, refundId: refund?.refundId };
     }
@@ -411,7 +469,9 @@ export class OrderPaymentsService {
       },
     ];
 
-    if (order.paymentStatus === 'PAID' || order.paymentStatus === 'REFUNDED') {
+    if (
+      ['PAID', 'REFUNDED', 'PARTIALLY_REFUNDED'].includes(order.paymentStatus)
+    ) {
       // Already settled. A second, different intent means the customer paid twice.
       return order.paymentIntentId && order.paymentIntentId !== intent.id
         ? refundStray(`Order ${order.number} was paid twice.`)

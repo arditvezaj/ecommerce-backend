@@ -12,7 +12,7 @@ export interface StaffNotice {
   /** What it says; the panel shows it in each reader's language, pushes in each device's. */
   text: NotificationText;
   /** Notification module, also used by the app to route a tapped push. */
-  module: 'orders' | 'inventory';
+  module: 'orders' | 'inventory' | 'support';
   targetId?: string;
   /** Only staff holding this permission get the push. */
   audience: { module: PermissionModule; action: PermissionAction };

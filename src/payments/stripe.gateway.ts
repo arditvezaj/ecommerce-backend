@@ -4,6 +4,7 @@ import Stripe from 'stripe';
 
 export type StripeEvent = Stripe.Event;
 export type StripePaymentIntent = Stripe.PaymentIntent;
+export type StripeRefund = Stripe.Refund;
 
 /** Minor units (cents) of an amount in a two-decimal currency such as EUR. */
 export const toMinorUnits = (amount: number) => Math.round(amount * 100);
@@ -79,13 +80,22 @@ export class StripeGateway {
     return this.stripe().paymentIntents.cancel(id);
   }
 
-  /** Full refund of a PaymentIntent; the key makes a retried call return the same refund. */
+  /**
+   * Refunds a PaymentIntent: `amount` in cents, or everything that is left.
+   * The key makes a retried call return the same refund; the metadata tells
+   * our own refunds from ones made in the Stripe dashboard.
+   */
   refund(
     paymentIntentId: string,
     idempotencyKey: string,
+    amount?: number,
   ): Promise<Stripe.Refund> {
     return this.stripe().refunds.create(
-      { payment_intent: paymentIntentId },
+      {
+        payment_intent: paymentIntentId,
+        amount,
+        metadata: { source: 'api' },
+      },
       { idempotencyKey },
     );
   }
