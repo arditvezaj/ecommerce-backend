@@ -11,6 +11,7 @@ import {
   ParseUUIDPipe,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
+import { AccountSecurityService } from '../auth/account-security.service';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { RequirePermissions } from '../common/decorators/permissions.decorator';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
@@ -31,7 +32,10 @@ import { UsersService } from './users.service';
 @UseGuards(JwtAuthGuard, PermissionsGuard)
 @Controller('users')
 export class UsersController {
-  constructor(private readonly users: UsersService) {}
+  constructor(
+    private readonly users: UsersService,
+    private readonly security: AccountSecurityService,
+  ) {}
 
   @Get()
   @RequirePermissions('users', 'view')
@@ -87,6 +91,16 @@ export class UsersController {
       requestId: req.requestId,
       ip: req.ip,
     });
+  }
+
+  /** Turns two-factor login off for someone who lost their phone and codes. */
+  @Post(':id/reset-2fa')
+  @RequirePermissions('users', 'manage')
+  resetTwoFactor(
+    @Param('id', ParseUUIDPipe) id: string,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.security.resetFor(id, user.id);
   }
 
   @Patch(':id/permission-overrides')

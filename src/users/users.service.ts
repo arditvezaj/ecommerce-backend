@@ -352,7 +352,14 @@ export class UsersService {
   }
 
   present(user: UserWithRelations) {
-    const { passwordHash: _passwordHash, ...safe } = user;
+    // Credentials never leave the API.
+    const {
+      passwordHash: _passwordHash,
+      totpSecret: _totpSecret,
+      totpLastStep: _totpLastStep,
+      recoveryCodes: _recoveryCodes,
+      ...safe
+    } = user;
     const status = String(user.status).toLowerCase();
     const customPermissionMap = this.permissions.asPermissionMap(
       user.customPermissions,
@@ -381,6 +388,7 @@ export class UsersService {
       ...safe,
       status,
       accountStatus: status,
+      twoFactorEnabled: Boolean(user.totpEnabledAt),
       roleName: user.role?.name,
       customPermissions,
       customPermissionMap,

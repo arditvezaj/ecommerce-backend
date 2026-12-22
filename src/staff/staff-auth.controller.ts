@@ -39,10 +39,12 @@ export class StaffAuthController {
     @Ip() ip: string,
     @Headers('user-agent') userAgent?: string,
   ) {
-    const result = await this.auth.login(dto.email, dto.password, {
-      ip,
-      userAgent,
-    });
+    const result = await this.auth.login(
+      dto.email,
+      dto.password,
+      { ip, userAgent },
+      dto.twoFactorCode,
+    );
     return this.staffOnly(result);
   }
 

@@ -15,6 +15,7 @@ export interface AuthUserResponse {
   status: string;
   roleId: string;
   roleName: string;
+  twoFactorEnabled: boolean;
   customPermissions: PermissionMap;
   effectivePermissions: PermissionMap;
   activityHistory?: unknown[];

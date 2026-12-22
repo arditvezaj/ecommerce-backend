@@ -2,6 +2,7 @@ import { Injectable, UnauthorizedException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { PassportStrategy } from '@nestjs/passport';
 import { ExtractJwt, Strategy } from 'passport-jwt';
+import { adminAccessSecret } from '../../config/env';
 import { PrismaService } from '../../prisma/prisma.service';
 import { isUuid, type AuthenticatedCustomer } from '../common/store.types';
 import { CUSTOMER_JWT } from './customer-jwt.guard';
@@ -13,9 +14,7 @@ interface CustomerJwtPayload {
 }
 
 export const customerAccessSecret = (config: ConfigService) =>
-  config.get<string>('JWT_CUSTOMER_ACCESS_SECRET') ??
-  config.get<string>('JWT_ACCESS_SECRET') ??
-  'dev-access-secret';
+  config.get<string>('JWT_CUSTOMER_ACCESS_SECRET') || adminAccessSecret(config);
 
 /**
  * Validates mobile customer access tokens. Only tokens minted for customers

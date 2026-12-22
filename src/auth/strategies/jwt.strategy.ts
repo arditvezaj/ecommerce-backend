@@ -6,6 +6,7 @@ import { PermissionsService } from '../../permissions/permissions.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import type { AuthenticatedUser } from '../../common/types';
 import { err } from '../../common/i18n/translate';
+import { adminAccessSecret } from '../../config/env';
 
 interface JwtPayload {
   sub: string;
@@ -24,8 +25,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
     super({
       jwtFromRequest: ExtractJwt.fromAuthHeaderAsBearerToken(),
       ignoreExpiration: false,
-      secretOrKey:
-        config.get<string>('JWT_ACCESS_SECRET') ?? 'dev-access-secret',
+      secretOrKey: adminAccessSecret(config),
     });
   }
 

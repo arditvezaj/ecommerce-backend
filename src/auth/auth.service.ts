@@ -1,4 +1,4 @@
-import { Injectable, UnauthorizedException } from '@nestjs/common';
+import { Injectable, Optional, UnauthorizedException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import * as argon2 from 'argon2';
@@ -7,6 +7,8 @@ import { PrismaService } from '../prisma/prisma.service';
 import { PermissionsService } from '../permissions/permissions.service';
 import type { AuthTokens, AuthUserResponse } from './auth.types';
 import { err } from '../common/i18n/translate';
+import { adminAccessSecret } from '../config/env';
+import { AccountSecurityService } from './account-security.service';
 
 const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -18,12 +20,14 @@ export class AuthService {
     private readonly jwtService: JwtService,
     private readonly config: ConfigService,
     private readonly permissions: PermissionsService,
+    @Optional() private readonly security?: AccountSecurityService,
   ) {}
 
   async login(
     email: string,
     password: string,
     context: { ip?: string; userAgent?: string } = {},
+    twoFactorCode?: string,
   ) {
     const user = await this.prisma.user.findUnique({
       where: { email: email.toLowerCase().trim() },
@@ -40,6 +44,8 @@ export class AuthService {
     if (user.status !== 'ACTIVE') {
       throw new UnauthorizedException(err('auth.accountSuspended'));
     }
+    // Only after the password was right, so this never reveals accounts.
+    await this.security?.assertSecondFactor(user, twoFactorCode);
 
     await this.prisma.user.update({
       where: { id: user.id },
@@ -129,6 +135,7 @@ export class AuthService {
       status: user.status.toLowerCase(),
       roleId: user.roleId,
       roleName: user.role.name,
+      twoFactorEnabled: Boolean(user.totpEnabledAt),
       customPermissions,
       effectivePermissions: await this.permissions.resolveEffectivePermissions(
         user.id,
@@ -167,8 +174,7 @@ export class AuthService {
       accessToken: await this.jwtService.signAsync(
         { sub: userId, typ: 'admin' },
         {
-          secret:
-            this.config.get<string>('JWT_ACCESS_SECRET') ?? 'dev-access-secret',
+          secret: adminAccessSecret(this.config),
           expiresIn: accessTtlSeconds,
         },
       ),
