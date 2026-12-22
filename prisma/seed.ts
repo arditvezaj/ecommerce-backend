@@ -692,6 +692,11 @@ async function seedHistory(ctx: {
         pushStock(line.variant?.id ?? line.product.id, { at: placedAt, delta: -line.quantity, type: 'SALE', reason: 'Shitje online', note: `Porosia ORD-${sequence}` });
       }
 
+      // Cash is paid to the courier on delivery, everything else at checkout. Reports only count orders with paidAt.
+      const refunded = paymentStatus === 'REFUNDED';
+      const paidAt =
+        paymentStatus !== 'PAID' && !refunded ? null : new Date(paymentCode === 'COD' && deliveredAt ? deliveredAt : placedAt);
+
       const number = `ORD-${sequence}`;
       const order = await prisma.order.create({
         data: {
@@ -699,6 +704,8 @@ async function seedHistory(ctx: {
           customerId: customer?.id ?? null,
           status,
           paymentStatus,
+          paidAt,
+          refundedTotal: refunded ? grandTotal : 0,
           fulfillmentStatus,
           subtotal,
           discountTotal,
@@ -724,6 +731,7 @@ async function seedHistory(ctx: {
               unitPrice: line.unitPrice,
               taxRate: PRODUCT_TAX_RATE,
               totalPrice: line.lineTotal,
+              refundedQuantity: refunded ? line.quantity : 0,
             })),
           },
           timeline: { create: timeline },
