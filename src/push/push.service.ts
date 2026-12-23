@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { resolveLocale } from '../common/i18n/locale';
 import {
@@ -20,7 +20,11 @@ interface PushDevice {
 }
 
 type ExpoTickets = {
-  data?: Array<{ status: string; details?: { error?: string } }>;
+  data?: Array<{
+    status: string;
+    message?: string;
+    details?: { error?: string };
+  }>;
 };
 
 const EXPO_PUSH_URL = 'https://exp.host/--/api/v2/push/send';
@@ -33,13 +37,22 @@ const EXPO_TOKEN_PATTERN = /^(Exponent|Expo)PushToken\[.+\]$/;
  * is best-effort and must not roll back the business action behind it.
  */
 @Injectable()
-export class PushService {
+export class PushService implements OnModuleInit {
   private readonly logger = new Logger(PushService.name);
 
   constructor(
     private readonly prisma: PrismaService,
     private readonly config: ConfigService,
   ) {}
+
+  /** Says so at startup when pushes are off: otherwise nothing is logged and nothing is sent. */
+  onModuleInit() {
+    if (!this.enabled) {
+      this.logger.warn(
+        'Push notifications are off: set EXPO_PUSH_ENABLED=true to send them.',
+      );
+    }
+  }
 
   isValidToken(token: string) {
     return EXPO_TOKEN_PATTERN.test(token);
@@ -128,17 +141,30 @@ export class PushService {
       ),
     });
     if (!response.ok) {
-      this.logger.warn(`Expo push failed with status ${response.status}.`);
+      const body = await response.text().catch(() => '');
+      this.logger.warn(
+        `Expo push failed with status ${response.status} for ${tokens.length} device(s): ${body.slice(0, 500)}`,
+      );
       return [];
     }
     const result = (await response.json()) as ExpoTickets;
-    return (result.data ?? [])
-      .map((ticket, index) =>
-        ticket.status === 'error' &&
-        ticket.details?.error === 'DeviceNotRegistered'
-          ? tokens[index]
-          : null,
-      )
-      .filter((token): token is string => Boolean(token));
+    const stale: string[] = [];
+    (result.data ?? []).forEach((ticket, index) => {
+      if (ticket.status !== 'error') return;
+      const token = tokens[index];
+      const error = ticket.details?.error ?? 'unknown';
+      this.logger.warn(
+        `Expo push rejected for ${maskToken(token)}: ${error}${ticket.message ? ` (${ticket.message})` : ''}`,
+      );
+      if (error === 'DeviceNotRegistered' && token) stale.push(token);
+    });
+    return stale;
   }
+}
+
+/** Enough of a token to tell devices apart in logs, without writing the whole token there. */
+function maskToken(token: string | undefined) {
+  if (!token) return 'an unknown device';
+  const inner = /\[(.+)\]$/.exec(token)?.[1] ?? token;
+  return `token …${inner.slice(-6)}`;
 }
